@@ -1153,9 +1153,21 @@ class SettingsPage(QWidget):
 
     def __init__(self, settings):
         super().__init__()
+        # Keep settings usable on shorter displays: the entire page scrolls.
         root = QVBoxLayout(self)
-        root.setContentsMargins(34, 28, 34, 28)
-        root.setSpacing(16)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        scroll = QScrollArea(self)
+        scroll.setObjectName("SettingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        content = QVBoxLayout(body)
+        content.setContentsMargins(34, 28, 34, 28)
+        content.setSpacing(16)
+        scroll.setWidget(body)
+        root.addWidget(scroll)
+        root = content
 
         title = QLabel("Configurações")
         title.setObjectName("PageTitle")
@@ -1217,15 +1229,22 @@ class SettingsPage(QWidget):
         acceleration_layout.addWidget(acceleration_title)
 
         self.backend = QComboBox()
-        self.backend.addItem("CPU — modo seguro e recomendado", "CPU")
+        self.backend.addItem("CPU — recomendado", "CPU")
         self.backend.addItem("GPU Vulkan — experimental", "GPU")
-        if str(settings.get("inference_backend", "CPU")).upper() == "GPU":
-            self.backend.setCurrentIndex(1)
+        self.backend.setMinimumHeight(42)
+        self.backend.setMinimumContentsLength(26)
+        self.backend.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        saved_backend = str(settings.get("inference_backend", "CPU")).upper()
+        self.backend.setCurrentIndex(1 if saved_backend == "GPU" else 0)
 
         self.gpu_layers = QSpinBox()
         self.gpu_layers.setRange(1, 28)
         self.gpu_layers.setValue(max(1, min(28, int(settings.get("gpu_layers", 8) or 8))))
         self.gpu_layers.setSuffix(" camadas")
+        self.gpu_layers.setMinimumHeight(42)
+        self.gpu_layers.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.gpu_layers.setToolTip(
             "Número de camadas Transformer do Qwen 7B que o llama.cpp tenta manter na VRAM. "
             "Mais camadas podem reduzir o trabalho da CPU, mas consomem mais memória de vídeo."
@@ -1240,6 +1259,10 @@ class SettingsPage(QWidget):
         )
         self.offload_help.setObjectName("MutedLabel")
         self.offload_help.setWordWrap(True)
+        self.offload_help.setMinimumHeight(58)
+        self.offload_help.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
 
         self.gpu_devices = list_gpu_devices()
         self.vulkan_devices = [d for d in self.gpu_devices if d.lower().startswith("vulkan")]
@@ -1253,13 +1276,17 @@ class SettingsPage(QWidget):
         self.gpu_info.setWordWrap(True)
         self.gpu_info.setObjectName("MutedLabel")
         warning = QLabel(
-            "A GPU é experimental. Em testes anteriores, a saída de vídeo do computador foi perdida "
-            "durante a geração. A opção permanece desativada por padrão. A seleção não ativa a GPU "
-            "imediatamente: ela será usada somente na próxima geração local. Salve os trabalhos antes "
-            "de testar e volte para CPU se houver instabilidade."
+            "GPU é experimental. Já ocorreu perda de sinal de vídeo em um teste anterior. "
+            "Salve seus trabalhos antes de testar. A configuração só vale para a próxima geração "
+            "local; a detecção Vulkan não garante estabilidade. Se houver falhas, selecione CPU."
         )
         warning.setWordWrap(True)
+        warning.setMinimumHeight(76)
+        warning.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         warning.setObjectName("WarningLabel")
+        self.gpu_warning = warning
 
         acceleration_form = QFormLayout()
         acceleration_form.addRow("Processador de inferência", self.backend)
@@ -1267,12 +1294,18 @@ class SettingsPage(QWidget):
         acceleration_layout.addLayout(acceleration_form)
         acceleration_layout.addWidget(self.offload_help)
         acceleration_layout.addWidget(self.gpu_info)
+
+        self.acceleration_state = QLabel()
+        self.acceleration_state.setObjectName("BackendStatus")
+        self.acceleration_state.setWordWrap(True)
+        self.acceleration_state.setMinimumHeight(32)
+        acceleration_layout.addWidget(self.acceleration_state)
         acceleration_layout.addWidget(warning)
         root.addWidget(acceleration_card)
 
         info = QLabel(
-            "CPU é o padrão. A detecção de Vulkan apenas consulta os dispositivos disponíveis; "
-            "não carrega o modelo na placa de vídeo."
+            "A detecção Vulkan apenas lista a placa disponível. A inferência usa GPU somente "
+            "quando GPU Vulkan está selecionada e a configuração é salva."
         )
         info.setWordWrap(True)
         info.setObjectName("MutedLabel")
@@ -1288,6 +1321,22 @@ class SettingsPage(QWidget):
         self.backend.currentIndexChanged.connect(self.backend_changed)
         self.mode_changed(self.mode.currentText())
         self.backend_changed()
+        self.backend.currentIndexChanged.connect(self.update_acceleration_state)
+        self.gpu_layers.valueChanged.connect(self.update_acceleration_state)
+        self.update_acceleration_state()
+
+    def update_acceleration_state(self, *_):
+        local = self.mode.currentText().startswith("Local")
+        if not local:
+            message = "IA online selecionada • aceleração local não será utilizada."
+        elif self.backend.currentData() == "GPU":
+            message = (
+                f"Configuração atual: GPU Vulkan • "
+                f"{self.gpu_layers.value()} de 28 camadas solicitadas para a VRAM."
+            )
+        else:
+            message = "Configuração atual: CPU • inferência sem offload para a GPU."
+        self.acceleration_state.setText(message)
 
     def mode_changed(self, value):
         local = value.startswith("Local")
@@ -1462,6 +1511,7 @@ class Window(QMainWindow):
                 QLabel#FieldLabel { color:#C1CAD8; font-size:9pt; font-weight:700; }
                 QLabel#MutedLabel { color:#9AA8BD; font-size:9pt; }
                 QLabel#WarningLabel { color:#FFC98A; background:#352A20; border:1px solid #65482F; border-radius:9px; padding:10px; }
+                QLabel#BackendStatus { color:#C9C4FF; background:#262546; border:1px solid #474174; border-radius:9px; padding:9px 11px; font-weight:700; }
                 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
                     background:#101827; border:1px solid #344158; border-radius:9px;
                     padding:9px 11px; color:#E6EAF2; selection-background-color:#655BCE;
@@ -1504,6 +1554,7 @@ class Window(QMainWindow):
                 QLabel#FieldLabel { color:#536073; font-size:9pt; font-weight:700; }
                 QLabel#MutedLabel { color:#7D8798; font-size:9pt; }
                 QLabel#WarningLabel { color:#8A4B12; background:#FFF4E5; border:1px solid #F1D1A9; border-radius:9px; padding:10px; }
+                QLabel#BackendStatus { color:#5147B8; background:#F0EEFF; border:1px solid #DAD5FF; border-radius:9px; padding:9px 11px; font-weight:700; }
                 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
                     background:#FFFFFF; border:1px solid #DDE3EC; border-radius:9px;
                     padding:9px 11px; color:#202A3B; selection-background-color:#6C63FF;

@@ -152,6 +152,8 @@ def make_client(settings, progress=None):
     model = str(settings.get("model", "")).strip()
     if not base_url or not model:
         raise ValueError("Informe a URL base e o modelo da IA.")
+    if progress:
+        progress("IA online selecionada para esta execução.")
     return OpenAI(base_url=base_url, api_key=settings.get("key") or "not-needed", timeout=600, max_retries=1), model
 
 def request_json(client, model, messages, max_tokens=1800, temperature=0.35):
@@ -246,7 +248,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
     if progress:
         progress("Planejando a sequência didática e a ordem dos slides...")
     outline_system = (
-        "Você é um editor-chefe de apresentações. Retorne somente JSON válido com "
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        "Você é um editor-chefe de apresentações. Retorne somente JSON válido com "
         "{\"title\":\"...\",\"subtitle\":\"...\",\"slides\":[{\"title\":\"...\","
         "\"section\":\"...\",\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
         "Crie uma narrativa progressiva, sem repetição, com introdução, desenvolvimento e síntese. "
@@ -496,10 +499,10 @@ def make_pptx(plan, path, theme):
     decor.line.fill.background()
     decor2 = cover.shapes.add_shape(MSO_SHAPE.OVAL, Inches(10.7), Inches(3.8), Inches(3.8), Inches(3.8))
     decor2.fill.solid()
-    decor2.fill.fore_color.rgb = ppt_color(colors["accent"])
-    decor2.fill.transparency = 45
 
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]    decor2.line.fill.background()
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]    decor2.fill.fore_color.rgb = ppt_color(colors["accent"])
+    decor2.fill.transparency = 45
+    decor2.line.fill.background()
     add_brand_mark(cover, .95, .86, .58, colors)
     add_text(cover, 2.0, .92, 6.5, .35, "SLIDEFORGE  /  APRESENTAÇÃO", 10,
              ppt_color(colors["secondary"]), True)
@@ -747,7 +750,8 @@ class ProjectEditor(QDialog):
         header.addWidget(self.save_button)
         root.addLayout(header)
 
-        split = QSplitter(Qt.Orientation.Horizontal)
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        split = QSplitter(Qt.Orientation.Horizontal)
         left = QFrame()
         left.setObjectName("EditorSide")
         left.setMinimumWidth(260)
@@ -997,10 +1001,10 @@ class CreatePage(QWidget):
         ])
         self.count = QSpinBox()
         self.count.setRange(3, 24)
-        self.count.setValue(12)
-        self.depth = QComboBox()
 
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        self.depth.addItems(["Equilibrado", "Detalhado", "Aprofundado"])
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        self.count.setValue(12)
+        self.depth = QComboBox()
+        self.depth.addItems(["Equilibrado", "Detalhado", "Aprofundado"])
         self.depth.setCurrentText("Detalhado")
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
@@ -1246,6 +1250,13 @@ class SettingsPage(QWidget):
         subtitle.setObjectName("PageSubtitle")
         root.addWidget(title)
         root.addWidget(subtitle)
+
+        self.runtime_status = QLabel()
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        self.runtime_status.setObjectName("BackendStatus")
+        self.runtime_status.setWordWrap(True)
+        self.runtime_status.setMinimumHeight(54)
+        root.addWidget(self.runtime_status)
 
         appearance_card = QFrame()
         appearance_card.setObjectName("SurfaceCard")
@@ -1493,6 +1504,7 @@ class SettingsPage(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]
         self.save_requested.emit({
             "mode": self.mode.currentText(),
             "url": self.url.text().strip() if not local else "",
@@ -1500,8 +1512,7 @@ class SettingsPage(QWidget):
             "key": self.key.text().strip() if not local else "",
             "inference_backend": backend,
             "gpu_layers": self.gpu_layers.value(),
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]            "gpu_device": str(self.gpu_device.currentData() or ""),
+            "gpu_device": str(self.gpu_device.currentData() or ""),
             "ui_theme": "dark" if self.theme_switch.isChecked() else "light",
         })
 
@@ -1622,18 +1633,6 @@ class Window(QMainWindow):
             side.addWidget(button)
         self.nav_buttons[0].setChecked(True)
         side.addStretch()
-        status_box = QFrame()
-        status_box.setObjectName("SidebarStatus")
-        sb = QVBoxLayout(status_box)
-        sb.setContentsMargins(12, 12, 12, 12)
-        ia = QLabel("●  IA LOCAL ATIVA")
-        ia.setStyleSheet("color:#8FE0C7;font-weight:700;font-size:9pt;")
-        self.backend_note = QLabel()
-        self.backend_note.setWordWrap(True)
-        self.backend_note.setStyleSheet("color:#A7B2C7;font-size:8pt;")
-        sb.addWidget(ia)
-        sb.addWidget(self.backend_note)
-        side.addWidget(status_box)
         root.addWidget(sidebar)
         root.addWidget(self.stack, 1)
 
@@ -1647,6 +1646,7 @@ class Window(QMainWindow):
         self.stack.currentChanged.connect(self.page_changed)
         self._active_backend = None
         self._active_gpu_layers = 0
+        self._active_mode = None
         self._backend_activity = ""
         self.refresh_backend_indicator()
 
@@ -1691,18 +1691,35 @@ class Window(QMainWindow):
         elif local:
             text += chr(10) + "Configuração salva"
 
-        if self._active_backend:
+        selected_mode = "Online (API compatível)" if not local else (
+            "IA local • GPU Vulkan" if backend == "GPU" else "IA local • CPU"
+        )
+        if local and backend == "GPU":
+            selected_mode += f" • {layers}/28 camadas"
+
+        if self._active_mode == "Online":
+            active_line = "Última execução iniciada: Online (API compatível)"
+        elif self._active_mode == "Local":
             active = "GPU Vulkan" if self._active_backend == "GPU" else "CPU"
-            active_line = f"Em uso na IA: {active}"
+            active_line = f"Última execução iniciada: IA local • {active}"
             if self._active_backend == "GPU":
-                active_line += f" • {self._active_gpu_layers}/28"
-            text += chr(10) + active_line
+                active_line += f" • {self._active_gpu_layers}/28 camadas"
+        else:
+            active_line = "Execução nesta sessão: ainda não iniciada"
+
+        lines = [f"MECANISMO SELECIONADO: {selected_mode}", active_line]
+        if local and (backend != saved_backend or str(mode) != saved_mode or (backend == "GPU" and layers != saved_layers)):
+            lines.append("Alteração não salva")
+        elif not local and str(mode) != saved_mode:
+            lines.append("Alteração não salva")
+        else:
+            lines.append("Configuração salva")
 
         if activity:
-            text += chr(10) + str(activity)[:110]
+            lines.append(str(activity)[:110])
         elif self._backend_activity:
-            text += chr(10) + self._backend_activity[:110]
-        self.backend_note.setText(text)
+            lines.append(self._backend_activity[:110])
+        self.settings_page.runtime_status.setText(chr(10).join(lines))
 
     def set_theme_preference(self, enabled):
         self.settings["ui_theme"] = "dark" if enabled else "light"
@@ -1737,7 +1754,8 @@ class Window(QMainWindow):
                 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border:1px solid #8B80FF; }
                 QComboBox::drop-down { border:0; width:24px; }
                 QPushButton { background:#263247; color:#E2E8F1; border:1px solid #35445D; border-radius:9px; padding:9px 14px; font-weight:600; }
-                QPushButton:hover { background:#31415C; }
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]                QPushButton:hover { background:#31415C; }
                 QPushButton[primary="true"] { background:#6258D6; color:#FFFFFF; border:1px solid #7168E5; }
                 QPushButton[primary="true"]:hover { background:#766CEB; }
                 QPushButton:disabled { background:#202A3B; color:#69778E; }
@@ -1834,13 +1852,21 @@ class Window(QMainWindow):
         def on_progress(message):
             self.create_page.set_busy(True, message)
             message_text = str(message)
-            if "IA integrada pronta:" in message_text:
+            if "IA online selecionada para esta execução." in message_text:
+                self._active_mode = "Online"
+                self._active_backend = None
+                self._active_gpu_layers = 0
+                self._backend_activity = "Requisição preparada para o provedor online."
+                self.refresh_backend_indicator()
+            elif "IA integrada pronta:" in message_text:
+                self._active_mode = "Local"
                 self._active_backend = "GPU" if "GPU Vulkan" in message_text else "CPU"
                 match = re.search(r"(\d+) camadas", message_text)
                 self._active_gpu_layers = int(match.group(1)) if match and self._active_backend == "GPU" else 0
                 self._backend_activity = "Servidor local inicializado."
                 self.refresh_backend_indicator()
             elif "Reutilizando o servidor local de IA" in message_text:
+                self._active_mode = "Local"
                 self._active_backend = str(self.settings.get("inference_backend", "CPU")).upper()
                 self._active_gpu_layers = int(self.settings.get("gpu_layers", 8) or 8) if self._active_backend == "GPU" else 0
                 self._backend_activity = "Servidor local existente reutilizado."

@@ -15,7 +15,7 @@ if not exist "runtime\llama\llama-server.exe" (
 )
 
 call ".venv\Scripts\activate.bat"
-python -m PyInstaller --noconfirm --clean --windowed --name SlideForge --distpath dist_dark_gpu --workpath build_dark_gpu --collect-all PySide6 --add-data "runtime\llama;runtime\llama" main.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name SlideForge --distpath dist --workpath build --add-data "runtime\llama;runtime\llama" main.py
 if errorlevel 1 (
     echo.
     echo FALHA NA COMPILACAO.
@@ -25,5 +25,5 @@ if errorlevel 1 (
 
 echo.
 echo BUILD CONCLUIDO:
-echo %CD%\dist_dark_gpu\SlideForge\SlideForge.exe
+echo %CD%\dist\SlideForge\SlideForge.exe
 pause

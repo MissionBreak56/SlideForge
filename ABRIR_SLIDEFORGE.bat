@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "APP=%~dp0dist_trayfix\SlideForge\SlideForge.exe"
+set "APP=%~dp0dist_offloadfix\SlideForge\SlideForge.exe"
 
 if not exist "%APP%" (
     echo A nova versao ainda nao foi compilada.

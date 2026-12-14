@@ -245,6 +245,11 @@ def validate_outline(data, count):
     if not isinstance(data, dict):
         return ["A resposta do roteiro não é um objeto JSON."]
     slides = data.get("slides")
+    # Some local models encode one requested slide as an object, not an array.
+    # Normalize this unambiguous single-item response before validation.
+    if isinstance(slides, dict) and count == 1:
+        slides = [slides]
+        data["slides"] = slides
     if not isinstance(slides, list):
         return ["A chave 'slides' precisa conter uma lista."]
     if len(slides) != count:
@@ -283,6 +288,11 @@ def validate_slide_batch(data, expected, depth):
     if not isinstance(data, dict):
         return ["A resposta do conteúdo não é um objeto JSON."]
     slides = data.get("slides")
+    # The content stage asks the model for one slide per request. Accept a
+    # single slide object and normalize it to the canonical list representation.
+    if isinstance(slides, dict) and len(expected) == 1:
+        slides = [slides]
+        data["slides"] = slides
     if not isinstance(slides, list):
         return ["A chave 'slides' precisa conter uma lista."]
     if len(slides) != len(expected):
@@ -392,7 +402,7 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
             "Retorne somente JSON válido neste formato: "
             "{\"slides\":[{\"title\":\"...\",\"section\":\"...\","
             "\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
-            "A lista slides deve conter exatamente um objeto. Não retorne lista vazia, "
+            "A lista slides deve conter exatamente um elemento objeto. Não retorne lista vazia, "
             "comentários, markdown, texto extra, fontes ou citações."
         )
 
@@ -640,6 +650,41 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             outline_subtitle = str(chunk_outline.get("subtitle") or "").strip()[:220]
         outline_slides.extend(chunk_outline["slides"])
 
+    # Validate continuity across independently generated chunks. The model may
+    # obey uniqueness inside each block but repeat a title/focus from an earlier
+    # block. Regenerate only the conflicting slide, preserving the rest.
+    repaired_outline = []
+    for zero_index, item in enumerate(outline_slides):
+        used_titles = {
+            _normalize_text(previous.get("title", ""))
+            for previous in repaired_outline if isinstance(previous, dict)
+        }
+        used_focuses = {
+            _normalize_text(previous.get("focus", ""))
+            for previous in repaired_outline if isinstance(previous, dict)
+        }
+        title_key = _normalize_text(item.get("title", "")) if isinstance(item, dict) else ""
+        focus_key = _normalize_text(item.get("focus", "")) if isinstance(item, dict) else ""
+        if not isinstance(item, dict) or not title_key or not focus_key or title_key in used_titles or focus_key in used_focuses:
+            if progress:
+                progress(
+                    f"Corrigindo repetição no roteiro: slide {zero_index + 1}/{count}..."
+                )
+            replacement_items = _recover_outline_chunk(
+                client, model, outline_system, topic, audience,
+                presentation_type, count, zero_index, zero_index + 1,
+                repaired_outline, progress
+            )
+            item = replacement_items[0]
+            replacement_title = _normalize_text(item.get("title", ""))
+            replacement_focus = _normalize_text(item.get("focus", ""))
+            if not replacement_title or not replacement_focus or replacement_title in used_titles or replacement_focus in used_focuses:
+                raise ValueError(
+                    f"A IA não conseguiu corrigir os títulos/focos repetidos do slide {zero_index + 1}."
+                )
+        repaired_outline.append(item)
+    outline_slides = repaired_outline
+
     outline = {
         "title": outline_title,
         "subtitle": outline_subtitle,
@@ -681,7 +726,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         system = (
             "Você escreve conteúdo para apresentações em português do Brasil. "
             "Responda apenas com um objeto JSON válido, sem markdown. "
-            "A chave slides deve conter exatamente um objeto. "
+            "A chave slides deve conter uma lista com exatamente um objeto. "
             "Esse objeto tem title, section, bullets, layout e notes. "
             f"bullets deve ser uma lista com exatamente {target_bullets} textos. "
             "Cada texto explica uma ideia diferente. "
@@ -724,7 +769,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             "{\"slides\":[{\"title\":\"título exato\",\"section\":\"seção\","
             "\"bullets\":[\"tópicos conforme quantidade solicitada\"],\"layout\":\"standard\","
             "\"notes\":\"notas do apresentador\"}]}. "
-            "A lista slides deve ter um único objeto e bullets deve conter exatamente a quantidade solicitada. "
+            "A lista slides deve conter exatamente um elemento objeto e bullets deve conter exatamente a quantidade solicitada. "
             "Não invente fatos, números, datas ou referências. "
             + citation_instruction
             + ("\nFontes disponíveis:\n" + source_context[:1800] if sources else "")
@@ -777,7 +822,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                         f"Título obrigatório: {batch_outline[0].get('title', '')}\n"
                         f"Foco: {batch_outline[0].get('focus', '')}\n"
                         "A resposta anterior não tinha estrutura válida. Gere exatamente UM slide do zero. "
-                        "A lista slides deve ter um único objeto; não gere um objeto por tópico. "
+                        "A lista slides deve conter exatamente um elemento objeto; não gere um objeto por tópico. "
                         f"Esse slide único deve conter exatamente {rule['bullets']} tópicos completos, cada um com "
                         f"no mínimo {rule['min']} e no máximo {rule['max']} palavras, e notas com {rule['notes']}. "
                         + citation_instruction
@@ -1988,7 +2033,8 @@ class SettingsPage(QWidget):
             "28 = tenta transferir todas as camadas Transformer para a GPU. "
             "Quanto maior o valor, maior o uso de VRAM. Se faltar memória, a inicialização "
             "pode falhar. O restante do programa e a interface do Windows continuam separados "
-            "da inferência. Zero camadas significa CPU."
+            "da inferência. Zero camadas significa CPU. Depois de escolher o valor, clique em "
+            "Salvar configurações; somente então ele será aplicado na próxima geração local."
         )
         self.offload_help.setObjectName("MutedLabel")
         self.offload_help.setWordWrap(True)
@@ -2498,7 +2544,13 @@ class Window(QMainWindow):
         self.settings["theme"] = self.create_page.theme
         self.settings.setdefault("ui_theme", "light")
         save_settings(self.settings)
-        self._backend_activity = "Preferência salva • será aplicada na próxima geração."
+        if str(self.settings.get("inference_backend", "CPU")).upper() == "GPU":
+            self._backend_activity = (
+                f"Offload salvo: {self.settings.get('gpu_layers', 8)}/28 camadas; "
+                "será aplicado na próxima geração local."
+            )
+        else:
+            self._backend_activity = "Preferência salva • será aplicada na próxima geração."
         self.refresh_backend_indicator(
             backend=self.settings.get("inference_backend", "CPU"),
             layers=self.settings.get("gpu_layers", 8),

@@ -7,6 +7,12 @@ build_next/
 dist_next/
 build_trayfix/
 dist_trayfix/
+build_recovery/
+dist_recovery/
+build_schemafix/
+dist_schemafix/
+build_offloadfix/
+dist_offloadfix/
 *.log
 *.part
 *.bak*

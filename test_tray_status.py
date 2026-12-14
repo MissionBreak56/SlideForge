@@ -10,17 +10,32 @@ window = Window()
 assert len(THEMES) == 10, len(THEMES)
 page = window.settings_page
 
+assert window.runtime_status.parent() is window.sidebar_status
+sidebar_layout = window.sidebar_status.parentWidget().layout()
+assert sidebar_layout.itemAt(sidebar_layout.count() - 1).widget() is window.sidebar_status
+assert not hasattr(page, "runtime_status")
+
+window.settings["ui_theme"] = "dark"
+window.apply_styles()
+assert "#0D1524" in window.styleSheet()
+assert "QFrame#SurfaceCard { background:#152238;" in window.styleSheet()
+window.settings["ui_theme"] = "light"
+window.apply_styles()
+assert "#F3F5F9" in window.styleSheet()
+window.settings["ui_theme"] = "dark"
+window.apply_styles()
+
 page.backend.setCurrentIndex(0)
-assert "CPU selecionada" in window.backend_note.text(), window.backend_note.text()
+assert "MECANISMO SELECIONADO: IA local • CPU" in window.runtime_status.text(), window.runtime_status.text()
 
 page.backend.setCurrentIndex(1)
-assert "GPU Vulkan selecionada" in window.backend_note.text(), window.backend_note.text()
+assert "MECANISMO SELECIONADO: IA local • GPU Vulkan" in window.runtime_status.text(), window.runtime_status.text()
 
 page.gpu_layers.setValue(13)
-assert "Offload: 13/28 camadas" in window.backend_note.text(), window.backend_note.text()
+assert "13/28 camadas" in window.runtime_status.text(), window.runtime_status.text()
 
 page.mode.setCurrentText("Online (API compatível)")
-assert "IA online selecionada" in window.backend_note.text(), window.backend_note.text()
+assert "MECANISMO SELECIONADO: Online (API compatível)" in window.runtime_status.text(), window.runtime_status.text()
 
 page.mode.setCurrentText("Local (IA integrada)")
 page.backend.setCurrentIndex(1)
@@ -29,8 +44,8 @@ window.settings["inference_backend"] = "CPU"
 window.settings["mode"] = "Local (IA integrada)"
 window.settings["gpu_layers"] = 8
 window.refresh_backend_indicator()
-assert "GPU Vulkan selecionada" in window.backend_note.text()
-assert "Alteração ainda não salva" in window.backend_note.text()
+assert "MECANISMO SELECIONADO: IA local • GPU Vulkan" in window.runtime_status.text()
+assert "Alteração não salva" in window.runtime_status.text()
 
 print("BACKEND_INDICATOR_AND_THEMES_OK")
 

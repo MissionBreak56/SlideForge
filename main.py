@@ -13,13 +13,6 @@ from PySide6.QtWidgets import (
     QButtonGroup, QRadioButton, QSizePolicy, QAbstractItemView,
     QSystemTrayIcon, QMenu
 )
-from openai import OpenAI
-from pptx import Presentation
-from pptx.util import Inches, Pt
-from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR, MSO_AUTO_SIZE
-
 from local_ai import ensure_local_server, stop_local_server, list_gpu_devices
 from web_search import search_web
 
@@ -89,7 +82,26 @@ DEPTH_RULES = {
 def qcolor(value):
     return QColor("#" + str(value).replace("#", ""))
 
+Presentation = Inches = Pt = RGBColor = MSO_SHAPE = None
+PP_ALIGN = MSO_ANCHOR = MSO_AUTO_SIZE = None
+
+def _load_pptx():
+    global Presentation, Inches, Pt, RGBColor, MSO_SHAPE
+    global PP_ALIGN, MSO_ANCHOR, MSO_AUTO_SIZE
+    if Presentation is not None:
+        return
+    from pptx import Presentation as _Presentation
+    from pptx.util import Inches as _Inches, Pt as _Pt
+    from pptx.dml.color import RGBColor as _RGBColor
+    from pptx.enum.shapes import MSO_SHAPE as _MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN as _PP_ALIGN, MSO_ANCHOR as _MSO_ANCHOR
+    from pptx.enum.text import MSO_AUTO_SIZE as _MSO_AUTO_SIZE
+    Presentation, Inches, Pt, RGBColor = _Presentation, _Inches, _Pt, _RGBColor
+    MSO_SHAPE, PP_ALIGN, MSO_ANCHOR = _MSO_SHAPE, _PP_ALIGN, _MSO_ANCHOR
+    MSO_AUTO_SIZE = _MSO_AUTO_SIZE
+
 def ppt_color(value):
+    _load_pptx()
     value = str(value).replace("#", "")
     return RGBColor(int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
 
@@ -125,6 +137,8 @@ def sentence_count(value):
     return len([x for x in re.split(r"[.!?]+", str(value)) if x.strip()])
 
 def make_client(settings, progress=None):
+    # OpenAI/Pydantic are imported only when generation is requested.
+    from openai import OpenAI
     if str(settings.get("mode", "")).startswith("Local"):
         base_url = ensure_local_server(
             progress,
@@ -398,7 +412,12 @@ def make_app_icon():
     return QIcon(pix)
 
 def add_text(slide, x, y, w, h, value, size, color, bold=False,
-             align=PP_ALIGN.LEFT, valign=MSO_ANCHOR.MIDDLE, font="Aptos"):
+             align=None, valign=None, font="Aptos"):
+    _load_pptx()
+    if align is None:
+        align = PP_ALIGN.LEFT
+    if valign is None:
+        valign = MSO_ANCHOR.MIDDLE
     shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
     tf = shape.text_frame
     tf.word_wrap = True
@@ -458,6 +477,7 @@ def add_footer(slide, index, colors):
     add_brand_mark(slide, 11.72, 7.07, .22, colors)
 
 def make_pptx(plan, path, theme):
+    _load_pptx()
     colors = THEMES.get(theme, THEMES["Midnight"])
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -977,8 +997,7 @@ class CreatePage(QWidget):
         self.count.setValue(12)
         self.depth = QComboBox()
         self.depth.addItems(["Equilibrado", "Detalhado", "Aprofundado"])
-        self.depth.setCurrentText("Detalhado")
-        grid = QGridLayout()
+        self.depth.setCurrentText("Detalhado")        grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(8)
         grid.addWidget(self.field("Tema principal"), 0, 0)
@@ -1184,6 +1203,16 @@ class LibraryPage(QWidget):
         if path:
             self.open_requested.emit(path)
 
+class GpuScanWorker(QThread):
+    completed = Signal(object)
+
+    def run(self):
+        try:
+            self.completed.emit(list_gpu_devices())
+        except Exception:
+            self.completed.emit([])
+
+
 class SettingsPage(QWidget):
     save_requested = Signal(dict)
     theme_changed = Signal(bool)
@@ -1301,15 +1330,15 @@ class SettingsPage(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
 
-        self.gpu_devices = list_gpu_devices()
-        self.vulkan_devices = [d for d in self.gpu_devices if d.lower().startswith("vulkan")]
-        if self.vulkan_devices:
-            device_text = "GPU Vulkan detectada: " + "; ".join(self.vulkan_devices)
-        else:
-            device_text = "Nenhuma GPU Vulkan compatível foi detectada pelo runtime."
-            self.backend.model().item(1).setEnabled(False)
-
-        self.gpu_info = QLabel(device_text)
+        # Device enumeration starts only after opening Settings, in a worker thread.
+        self.gpu_devices = []
+        self.vulkan_devices = []
+        self._gpu_scan_done = False
+        self._gpu_scan_worker = None
+        self.gpu_info = QLabel(
+            "A detecção Vulkan será realizada ao abrir esta tela. "
+            "Isso não atrasa a inicialização do SlideForge."
+        )
         self.gpu_info.setWordWrap(True)
         self.gpu_info.setObjectName("MutedLabel")
         warning = QLabel(
@@ -1362,6 +1391,36 @@ class SettingsPage(QWidget):
         self.gpu_layers.valueChanged.connect(self.update_acceleration_state)
         self.update_acceleration_state()
 
+    def start_gpu_scan(self):
+        if self._gpu_scan_done:
+            return
+        if self._gpu_scan_worker is not None and self._gpu_scan_worker.isRunning():
+            return
+        self.gpu_info.setText("Detectando dispositivos Vulkan em segundo plano...")
+        self._gpu_scan_worker = GpuScanWorker(self)
+        self._gpu_scan_worker.completed.connect(self.gpu_scan_finished)
+        self._gpu_scan_worker.start()
+
+    def gpu_scan_finished(self, devices):
+        self.gpu_devices = list(devices or [])
+        self.vulkan_devices = [
+            item for item in self.gpu_devices
+            if str(item).lower().startswith("vulkan")
+        ]
+        self._gpu_scan_done = True
+        gpu_item = self.backend.model().item(1)
+        if gpu_item is not None:
+            gpu_item.setEnabled(bool(self.vulkan_devices))
+        if self.vulkan_devices:
+            self.gpu_info.setText("GPU Vulkan detectada: " + "; ".join(self.vulkan_devices))
+        else:
+            self.gpu_info.setText("Nenhuma GPU Vulkan compatível foi detectada pelo runtime.")
+            if self.backend.currentData() == "GPU":
+                self.backend.setCurrentIndex(0)
+        self.mode_changed(self.mode.currentText())
+        self.backend_changed()
+        self.update_acceleration_state()
+
     def update_acceleration_state(self, *_):
         local = self.mode.currentText().startswith("Local")
         if not local:
@@ -1380,7 +1439,11 @@ class SettingsPage(QWidget):
         self.url.setEnabled(not local)
         self.model.setEnabled(not local)
         self.key.setEnabled(not local)
-        self.backend.setEnabled(local and bool(self.vulkan_devices))
+        self.backend.setEnabled(local)
+        if self._gpu_scan_done:
+            gpu_item = self.backend.model().item(1)
+            if gpu_item is not None:
+                gpu_item.setEnabled(bool(self.vulkan_devices))
         self.gpu_layers.setEnabled(local and self.backend.currentData() == "GPU")
         if local:
             self.url.setText("")
@@ -1561,10 +1624,15 @@ class Window(QMainWindow):
         self.settings_page.backend.currentIndexChanged.connect(self.backend_choice_changed)
         self.settings_page.gpu_layers.valueChanged.connect(self.backend_choice_changed)
         self.settings_page.mode.currentTextChanged.connect(self.backend_choice_changed)
+        self.stack.currentChanged.connect(self.page_changed)
         self._active_backend = None
         self._active_gpu_layers = 0
         self._backend_activity = ""
         self.refresh_backend_indicator()
+
+    def page_changed(self, index):
+        if index == 2:
+            self.settings_page.start_gpu_scan()
 
     def backend_choice_changed(self, *_):
         page = self.settings_page

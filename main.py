@@ -4,6 +4,7 @@ from datetime import datetime
 from collections import Counter
 
 from PySide6.QtCore import QThread, Signal, Qt, QSize
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QPen, QBrush, QColor, QLinearGradient, QPainterPath, QFont, QAction
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
@@ -144,6 +145,7 @@ def make_client(settings, progress=None):
             progress,
             backend=settings.get("inference_backend", "CPU"),
             gpu_layers=settings.get("gpu_layers", 8),
+            gpu_device=settings.get("gpu_device", ""),
         )
         return OpenAI(base_url=base_url, api_key="local", timeout=600, max_retries=1), "slideforge-local"
     base_url = str(settings.get("url", "")).rstrip("/")
@@ -496,7 +498,8 @@ def make_pptx(plan, path, theme):
     decor2.fill.solid()
     decor2.fill.fore_color.rgb = ppt_color(colors["accent"])
     decor2.fill.transparency = 45
-    decor2.line.fill.background()
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]    decor2.line.fill.background()
     add_brand_mark(cover, .95, .86, .58, colors)
     add_text(cover, 2.0, .92, 6.5, .35, "SLIDEFORGE  /  APRESENTAÇÃO", 10,
              ppt_color(colors["secondary"]), True)
@@ -996,8 +999,10 @@ class CreatePage(QWidget):
         self.count.setRange(3, 24)
         self.count.setValue(12)
         self.depth = QComboBox()
-        self.depth.addItems(["Equilibrado", "Detalhado", "Aprofundado"])
-        self.depth.setCurrentText("Detalhado")        grid = QGridLayout()
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        self.depth.addItems(["Equilibrado", "Detalhado", "Aprofundado"])
+        self.depth.setCurrentText("Detalhado")
+        grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(8)
         grid.addWidget(self.field("Tema principal"), 0, 0)
@@ -1296,7 +1301,7 @@ class SettingsPage(QWidget):
 
         self.backend = QComboBox()
         self.backend.addItem("CPU — recomendado", "CPU")
-        self.backend.addItem("GPU Vulkan — experimental", "GPU")
+        self.backend.addItem("GPU Vulkan", "GPU")
         self.backend.setMinimumHeight(42)
         self.backend.setMinimumContentsLength(26)
         self.backend.setSizeAdjustPolicy(
@@ -1305,6 +1310,10 @@ class SettingsPage(QWidget):
         saved_backend = str(settings.get("inference_backend", "CPU")).upper()
         self.backend.setCurrentIndex(1 if saved_backend == "GPU" else 0)
 
+        self.gpu_device = QComboBox()
+        self.gpu_device.setMinimumHeight(42)
+        self.gpu_device.addItem("Detec??o autom?tica", "")
+        saved_gpu_device = str(settings.get("gpu_device", ""))
         self.gpu_layers = QSpinBox()
         self.gpu_layers.setRange(1, 28)
         self.gpu_layers.setValue(max(1, min(28, int(settings.get("gpu_layers", 8) or 8))))
@@ -1333,6 +1342,7 @@ class SettingsPage(QWidget):
         # Device enumeration starts only after opening Settings, in a worker thread.
         self.gpu_devices = []
         self.vulkan_devices = []
+        self._saved_gpu_device = saved_gpu_device
         self._gpu_scan_done = False
         self._gpu_scan_worker = None
         self.gpu_info = QLabel(
@@ -1342,15 +1352,13 @@ class SettingsPage(QWidget):
         self.gpu_info.setWordWrap(True)
         self.gpu_info.setObjectName("MutedLabel")
         warning = QLabel(
-            "GPU é experimental. Já ocorreu perda de sinal de vídeo em um teste anterior. "
-            "Salve seus trabalhos antes de testar. A configuração só vale para a próxima geração "
-            "local; a detecção Vulkan não garante estabilidade. Se houver falhas, selecione CPU."
+            "A compatibilidade e a estabilidade dependem do driver e da placa de v?deo. "
+            "Em um teste anterior neste computador houve perda de sinal de v?deo. "
+            "Salve seus trabalhos antes de usar a GPU. Se houver falhas, selecione CPU."
         )
         warning.setWordWrap(True)
         warning.setMinimumHeight(76)
-        warning.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
-        )
+        warning.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         warning.setObjectName("WarningLabel")
         self.gpu_warning = warning
 
@@ -1408,6 +1416,16 @@ class SettingsPage(QWidget):
             if str(item).lower().startswith("vulkan")
         ]
         self._gpu_scan_done = True
+        self.gpu_device.blockSignals(True)
+        self.gpu_device.clear()
+        self.gpu_device.addItem("Detec??o autom?tica", "")
+        for device in self.vulkan_devices:
+            device_id = str(device).split(":", 1)[0].strip()
+            self.gpu_device.addItem(str(device), device_id)
+        saved_index = self.gpu_device.findData(str(getattr(self, "_saved_gpu_device", "")))
+        if saved_index >= 0:
+            self.gpu_device.setCurrentIndex(saved_index)
+        self.gpu_device.blockSignals(False)
         gpu_item = self.backend.model().item(1)
         if gpu_item is not None:
             gpu_item.setEnabled(bool(self.vulkan_devices))
@@ -1445,6 +1463,7 @@ class SettingsPage(QWidget):
             if gpu_item is not None:
                 gpu_item.setEnabled(bool(self.vulkan_devices))
         self.gpu_layers.setEnabled(local and self.backend.currentData() == "GPU")
+        self.gpu_device.setEnabled(local and self.backend.currentData() == "GPU")
         if local:
             self.url.setText("")
             self.model.setText("Qwen2.5-7B-Instruct (Q4_K_M)")
@@ -1453,6 +1472,7 @@ class SettingsPage(QWidget):
     def backend_changed(self, *_):
         use_gpu = self.backend.currentData() == "GPU"
         self.gpu_layers.setEnabled(use_gpu and self.mode.currentText().startswith("Local"))
+        self.gpu_device.setEnabled(use_gpu and self.mode.currentText().startswith("Local"))
 
     def save(self):
         local = self.mode.currentText().startswith("Local")
@@ -1463,12 +1483,10 @@ class SettingsPage(QWidget):
                 return
             answer = QMessageBox.warning(
                 self,
-                "Ativar GPU experimental",
-                "A RX 580 foi detectada pelo Vulkan, mas o uso para inferência ainda não foi validado "
-                "neste computador. Já ocorreu perda de vídeo em um teste anterior. Salve seus trabalhos "
-                "e esteja preparado para reiniciar o PC se o driver travar.\n\n"
-                "Esta opção apenas salva a preferência; a GPU será usada na próxima geração local. "
-                "Deseja salvar a configuração experimental?",
+                "Ativar GPU",
+                "A GPU ser? usada na pr?xima gera??o local. Neste computador j? ocorreu perda de sinal "
+                "de v?deo em um teste anterior. Salve seus trabalhos antes de continuar.\\n\\n"
+                "Deseja salvar esta configura??o?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1482,6 +1500,8 @@ class SettingsPage(QWidget):
             "key": self.key.text().strip() if not local else "",
             "inference_backend": backend,
             "gpu_layers": self.gpu_layers.value(),
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]            "gpu_device": str(self.gpu_device.currentData() or ""),
             "ui_theme": "dark" if self.theme_switch.isChecked() else "light",
         })
 
@@ -1903,6 +1923,40 @@ if __name__ == "__main__":
     app.setApplicationName("SlideForge")
     app.setOrganizationName("SlideForge")
     app.setWindowIcon(make_app_icon())
+
+    # Single-instance guard: a second launch asks the existing window to restore.
+    instance_name = "SlideForge_MissionBreak56_SingleInstance"
+    probe = QLocalSocket()
+    probe.connectToServer(instance_name)
+    if probe.waitForConnected(350):
+        probe.write(b"show")
+        probe.flush()
+        probe.waitForBytesWritten(350)
+        probe.disconnectFromServer()
+        sys.exit(0)
+
+    QLocalServer.removeServer(instance_name)
+    instance_server = QLocalServer()
+    if not instance_server.listen(instance_name):
+        QMessageBox.critical(None, "SlideForge", "N?o foi poss?vel garantir a execu??o de uma ?nica inst?ncia.")
+        sys.exit(1)
+
     window = Window()
+
+    def restore_existing_window():
+        while instance_server.hasPendingConnections():
+            client = instance_server.nextPendingConnection()
+            if client:
+                client.waitForReadyRead(100)
+                client.readAll()
+                window.showNormal()
+                window.raise_()
+                window.activateWindow()
+                client.disconnectFromServer()
+                client.deleteLater()
+
+    instance_server.newConnection.connect(restore_existing_window)
     window.show()
     sys.exit(app.exec())
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]

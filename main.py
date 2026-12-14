@@ -4,13 +4,14 @@ from datetime import datetime
 from collections import Counter
 
 from PySide6.QtCore import QThread, Signal, Qt, QSize
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QPen, QBrush, QColor, QLinearGradient, QPainterPath, QFont
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QPen, QBrush, QColor, QLinearGradient, QPainterPath, QFont, QAction
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QLabel, QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QComboBox, QPushButton,
     QFileDialog, QMessageBox, QDialog, QListWidget, QListWidgetItem, QSplitter,
     QScrollArea, QCheckBox, QFrame, QStackedWidget, QProgressBar, QGridLayout,
-    QButtonGroup, QRadioButton, QSizePolicy, QAbstractItemView
+    QButtonGroup, QRadioButton, QSizePolicy, QAbstractItemView,
+    QSystemTrayIcon, QMenu
 )
 from openai import OpenAI
 from pptx import Presentation
@@ -47,6 +48,36 @@ THEMES = {
         "bg": "FFFFFF", "ink": "202124", "accent": "52525B", "secondary": "A1A1AA",
         "card": "F7F7F8", "muted": "71717A", "line": "E4E4E7", "cover": "18181B",
         "cover_soft": "3F3F46"
+    },
+    "Oceanic": {
+        "bg": "EFF7FA", "ink": "143047", "accent": "087EAA", "secondary": "36B7A6",
+        "card": "FFFFFF", "muted": "607D8B", "line": "D4E5EC", "cover": "102A43",
+        "cover_soft": "1C4966"
+    },
+    "Terracota": {
+        "bg": "FAF3EE", "ink": "3D2924", "accent": "B6533C", "secondary": "D49A62",
+        "card": "FFFFFF", "muted": "8B6E62", "line": "E9D8CE", "cover": "35221F",
+        "cover_soft": "684036"
+    },
+    "Esmeralda": {
+        "bg": "F0F7F2", "ink": "173B2D", "accent": "16865D", "secondary": "A5C96B",
+        "card": "FFFFFF", "muted": "688274", "line": "D7E8DC", "cover": "103328",
+        "cover_soft": "245A45"
+    },
+    "Sunset": {
+        "bg": "FFF6F0", "ink": "39253F", "accent": "D65A75", "secondary": "F0A34A",
+        "card": "FFFFFF", "muted": "896C83", "line": "F0DCE0", "cover": "32213B",
+        "cover_soft": "6C3454"
+    },
+    "Blueprint": {
+        "bg": "F1F5FC", "ink": "172C52", "accent": "2864C7", "secondary": "44A7C8",
+        "card": "FFFFFF", "muted": "637A9B", "line": "D8E2F2", "cover": "13284B",
+        "cover_soft": "244B7A"
+    },
+    "Lavanda": {
+        "bg": "F7F4FC", "ink": "30274A", "accent": "8064C8", "secondary": "C18BBF",
+        "card": "FFFFFF", "muted": "796E91", "line": "E5DDF1", "cover": "2D2347",
+        "cover_soft": "514071"
     },
 }
 DEPTH_RULES = {
@@ -1000,13 +1031,19 @@ class CreatePage(QWidget):
             "Midnight": "Contraste escuro e acentos digitais.",
             "Editorial": "Visual de revista e material didático.",
             "Aurora": "Tons frios, limpos e contemporâneos.",
-            "Minimal": "Neutro, discreto e focado no texto."
+            "Minimal": "Neutro, discreto e focado no texto.",
+            "Oceanic": "Azul oceano e verde-água, ideal para ciência.",
+            "Terracota": "Tons quentes e naturais, com estilo editorial.",
+            "Esmeralda": "Verdes elegantes para sustentabilidade e negócios.",
+            "Sunset": "Rosa e âmbar para apresentações criativas.",
+            "Blueprint": "Azul técnico para tecnologia e engenharia.",
+            "Lavanda": "Roxo suave para educação e temas criativos."
         }
         for i, name in enumerate(THEMES):
             tile = ThemeTile(name, descriptions[name])
             tile.clicked.connect(self.select_theme)
             self.tiles[name] = tile
-            theme_grid.addWidget(tile, i // 4, i % 4)
+            theme_grid.addWidget(tile, i // 3, i % 3)
         design_layout.addLayout(theme_grid)
         layout.addWidget(design_card)
 
@@ -1395,8 +1432,56 @@ class Window(QMainWindow):
         self.settings = load_settings()
         self.worker = None
         self.last_payload = None
+        self._allow_quit = False
+        self._tray_icon = None
         self.build()
         self.apply_styles()
+        self.setup_tray()
+
+    def setup_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self._tray_icon = None
+            app = QApplication.instance()
+            if app is not None:
+                app.setQuitOnLastWindowClosed(True)
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.setQuitOnLastWindowClosed(False)
+        tray = QSystemTrayIcon(self)
+        tray.setIcon(make_app_icon())
+        tray.setToolTip("SlideForge • IA local")
+        menu = QMenu()
+        open_action = QAction("Abrir SlideForge", self)
+        open_action.triggered.connect(self.restore_from_tray)
+        quit_action = QAction("Sair completamente", self)
+        quit_action.triggered.connect(self.quit_application)
+        menu.addAction(open_action)
+        menu.addSeparator()
+        menu.addAction(quit_action)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self.tray_activated)
+        tray.show()
+        self._tray_icon = tray
+
+    def tray_activated(self, reason):
+        if reason in (
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+            QSystemTrayIcon.ActivationReason.Trigger,
+        ):
+            self.restore_from_tray()
+
+    def restore_from_tray(self):
+        self.show()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_application(self):
+        self._allow_quit = True
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
+        self.close()
 
     def build(self):
         central = QWidget()
@@ -1473,17 +1558,62 @@ class Window(QMainWindow):
         self.library_page.open_requested.connect(self.open_project)
         self.settings_page.save_requested.connect(self.save_config)
         self.settings_page.theme_changed.connect(self.set_theme_preference)
+        self.settings_page.backend.currentIndexChanged.connect(self.backend_choice_changed)
+        self.settings_page.gpu_layers.valueChanged.connect(self.backend_choice_changed)
+        self.settings_page.mode.currentTextChanged.connect(self.backend_choice_changed)
+        self._active_backend = None
+        self._active_gpu_layers = 0
+        self._backend_activity = ""
         self.refresh_backend_indicator()
 
-    def refresh_backend_indicator(self, activity=None):
-        backend = str(self.settings.get("inference_backend", "CPU")).upper()
-        if backend == "GPU" and str(self.settings.get("mode", "")).startswith("Local"):
-            layers = max(1, min(28, int(self.settings.get("gpu_layers", 8) or 8)))
-            text = "Qwen 7B • GPU Vulkan selecionada" + chr(10) + f"Offload: {layers}/28 camadas"
+    def backend_choice_changed(self, *_):
+        page = self.settings_page
+        self.refresh_backend_indicator(
+            backend=page.backend.currentData() or "CPU",
+            layers=page.gpu_layers.value(),
+            mode=page.mode.currentText(),
+        )
+
+    def refresh_backend_indicator(self, activity=None, backend=None, layers=None, mode=None):
+        page = getattr(self, "settings_page", None)
+        if backend is None:
+            backend = (
+                page.backend.currentData() if page is not None
+                else self.settings.get("inference_backend", "CPU")
+            )
+        if layers is None:
+            layers = page.gpu_layers.value() if page is not None else self.settings.get("gpu_layers", 8)
+        if mode is None:
+            mode = page.mode.currentText() if page is not None else self.settings.get("mode", "Local (IA integrada)")
+        backend = str(backend or "CPU").upper()
+        local = str(mode).startswith("Local")
+        layers = max(1, min(28, int(layers or 8)))
+        if not local:
+            text = "IA online selecionada" + chr(10) + "CPU/GPU local não utilizada"
+        elif backend == "GPU":
+            text = "GPU Vulkan selecionada" + chr(10) + f"Offload: {layers}/28 camadas"
         else:
-            text = "Qwen 7B • CPU segura" + chr(10) + "GPU desativada para inferência"
+            text = "CPU selecionada" + chr(10) + "Offload: 0 camadas • GPU desativada"
+
+        saved_backend = str(self.settings.get("inference_backend", "CPU")).upper()
+        saved_mode = str(self.settings.get("mode", "Local (IA integrada)"))
+        saved_layers = max(1, min(28, int(self.settings.get("gpu_layers", 8) or 8)))
+        if local and (backend != saved_backend or str(mode) != saved_mode or (backend == "GPU" and layers != saved_layers)):
+            text += chr(10) + "Alteração ainda não salva"
+        elif local:
+            text += chr(10) + "Configuração salva"
+
+        if self._active_backend:
+            active = "GPU Vulkan" if self._active_backend == "GPU" else "CPU"
+            active_line = f"Em uso na IA: {active}"
+            if self._active_backend == "GPU":
+                active_line += f" • {self._active_gpu_layers}/28"
+            text += chr(10) + active_line
+
         if activity:
-            text += chr(10) + str(activity)[:100]
+            text += chr(10) + str(activity)[:110]
+        elif self._backend_activity:
+            text += chr(10) + self._backend_activity[:110]
         self.backend_note.setText(text)
 
     def set_theme_preference(self, enabled):
@@ -1592,7 +1722,12 @@ class Window(QMainWindow):
         self.settings["theme"] = self.create_page.theme
         self.settings.setdefault("ui_theme", "light")
         save_settings(self.settings)
-        self.refresh_backend_indicator()
+        self._backend_activity = "Preferência salva • será aplicada na próxima geração."
+        self.refresh_backend_indicator(
+            backend=self.settings.get("inference_backend", "CPU"),
+            layers=self.settings.get("gpu_layers", 8),
+            mode=self.settings.get("mode", "Local (IA integrada)"),
+        )
         QMessageBox.information(self, "SlideForge", "Configurações salvas.")
 
     def generate(self, payload):
@@ -1610,8 +1745,21 @@ class Window(QMainWindow):
         self.worker.failed.connect(self.generation_failed)
         def on_progress(message):
             self.create_page.set_busy(True, message)
-            if "GPU" in str(message) or "CPU" in str(message):
-                self.refresh_backend_indicator(message)
+            message_text = str(message)
+            if "IA integrada pronta:" in message_text:
+                self._active_backend = "GPU" if "GPU Vulkan" in message_text else "CPU"
+                match = re.search(r"(\d+) camadas", message_text)
+                self._active_gpu_layers = int(match.group(1)) if match and self._active_backend == "GPU" else 0
+                self._backend_activity = "Servidor local inicializado."
+                self.refresh_backend_indicator()
+            elif "Reutilizando o servidor local de IA" in message_text:
+                self._active_backend = str(self.settings.get("inference_backend", "CPU")).upper()
+                self._active_gpu_layers = int(self.settings.get("gpu_layers", 8) or 8) if self._active_backend == "GPU" else 0
+                self._backend_activity = "Servidor local existente reutilizado."
+                self.refresh_backend_indicator()
+            elif "Iniciando IA integrada:" in message_text or "GPU detectada:" in message_text:
+                self._backend_activity = "Inicializando o mecanismo escolhido..."
+                self.refresh_backend_indicator(activity=self._backend_activity)
         self.worker.progress.connect(on_progress)
         self.worker.start()
 
@@ -1668,11 +1816,22 @@ class Window(QMainWindow):
             QMessageBox.critical(self, "Não foi possível abrir o projeto", str(exc))
 
     def closeEvent(self, event):
+        if not self._allow_quit and self._tray_icon is not None and self._tray_icon.isVisible():
+            event.ignore()
+            self.hide()
+            self._tray_icon.showMessage(
+                "SlideForge continua ativo",
+                "O aplicativo foi minimizado para a bandeja. Use o ícone para restaurar ou sair.",
+                QSystemTrayIcon.MessageIcon.Information,
+                3500,
+            )
+            return
         stop_local_server()
         event.accept()
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("SlideForge")
     app.setOrganizationName("SlideForge")
     app.setWindowIcon(make_app_icon())

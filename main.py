@@ -1476,9 +1476,6 @@ class Window(QMainWindow):
                 QCheckBox { color:#D5DDEA; spacing:8px; font-weight:600; }
                 QCheckBox::indicator { width:18px; height:18px; }
                 QCheckBox#ThemeSwitch { spacing:12px; padding:8px 0; font-weight:700; }
-                QCheckBox#ThemeSwitch::indicator { width:42px; height:22px; border-radius:11px; background:#D9DEE8; border:1px solid #B8C1D0; }
-                QCheckBox#ThemeSwitch::indicator:checked { background:#675DE8; border:1px solid #675DE8; }
-                QCheckBox#ThemeSwitch { spacing:12px; padding:8px 0; font-weight:700; }
                 QCheckBox#ThemeSwitch::indicator { width:42px; height:22px; border-radius:11px; background:#344158; border:1px solid #52617A; }
                 QCheckBox#ThemeSwitch::indicator:checked { background:#675DE8; border:1px solid #8B80FF; }
                 QProgressBar { border:0; background:#29364B; border-radius:4px; height:7px; }
@@ -1520,6 +1517,9 @@ class Window(QMainWindow):
                 QPushButton:disabled { background:#E8EBF0; color:#99A1AE; }
                 QCheckBox { color:#354154; spacing:8px; font-weight:600; }
                 QCheckBox::indicator { width:18px; height:18px; }
+                QCheckBox#ThemeSwitch { spacing:12px; padding:8px 0; font-weight:700; }
+                QCheckBox#ThemeSwitch::indicator { width:42px; height:22px; border-radius:11px; background:#D9DEE8; border:1px solid #B8C1D0; }
+                QCheckBox#ThemeSwitch::indicator:checked { background:#675DE8; border:1px solid #675DE8; }
                 QProgressBar { border:0; background:#E9ECF2; border-radius:4px; height:7px; }
                 QProgressBar::chunk { background:#6C63FF; border-radius:4px; }
                 QListWidget { background:#FFFFFF; border:1px solid #E4E8EF; border-radius:10px; padding:6px; }

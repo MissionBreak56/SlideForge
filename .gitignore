@@ -2,14 +2,13 @@
 __pycache__/
 *.py[cod]
 build/
-build_*/
 dist/
-dist_*/
 *.log
 *.part
 *.bak*
+*.before-*
 patch_*.py
 fix_*.py
-test_dark_gpu.py
+optimize_startup.py
 models/
 *.gguf

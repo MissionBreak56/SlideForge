@@ -25,6 +25,7 @@ PORT = CPU_PORT
 _SERVER = None
 _SERVER_BACKEND = None
 _SERVER_GPU_LAYERS = 0
+_SERVER_GPU_DEVICE = ""
 
 
 def resource_dir():
@@ -170,7 +171,7 @@ def _wait_ready(process, port=CPU_PORT, timeout=180):
 
 
 def stop_local_server():
-    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS
+    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE
     if _SERVER is not None:
         try:
             _SERVER.terminate()
@@ -183,6 +184,7 @@ def stop_local_server():
         _SERVER = None
     _SERVER_BACKEND = None
     _SERVER_GPU_LAYERS = 0
+    _SERVER_GPU_DEVICE = ""
 
 
 def list_gpu_devices():
@@ -210,18 +212,20 @@ def list_gpu_devices():
         return []
 
 
-def ensure_local_server(progress=None, backend="CPU", gpu_layers=8):
+def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device=""):
     """Start or reuse the local inference server on CPU or an explicitly selected Vulkan GPU."""
-    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS
+    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE
 
     selected_backend = "GPU" if str(backend).strip().upper() in ("GPU", "VULKAN") else "CPU"
     selected_layers = max(1, min(28, int(gpu_layers or 8))) if selected_backend == "GPU" else 0
+    selected_device = str(gpu_device or "").strip() if selected_backend == "GPU" else ""
+    requested_device = selected_device
     port = GPU_PORT if selected_backend == "GPU" else CPU_PORT
 
     if _SERVER is not None and _SERVER.poll() is None:
         same_config = (
             _SERVER_BACKEND == selected_backend
-            and (selected_backend == "CPU" or _SERVER_GPU_LAYERS == selected_layers)
+            and (selected_backend == "CPU" or (_SERVER_GPU_LAYERS == selected_layers and _SERVER_GPU_DEVICE == requested_device))
         )
         if same_config:
             return f"http://127.0.0.1:{port}/v1"
@@ -236,6 +240,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8):
                     progress("Reutilizando o servidor local de IA já ativo.")
                 _SERVER_BACKEND = selected_backend
                 _SERVER_GPU_LAYERS = selected_layers
+                _SERVER_GPU_DEVICE = requested_device
                 return f"http://127.0.0.1:{port}/v1"
     except Exception:
         pass
@@ -249,9 +254,12 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8):
                 "O runtime não detectou uma GPU Vulkan compatível. "
                 "Mantenha CPU selecionada ou atualize o driver de vídeo."
             )
-        device = vulkan_devices[0].split(":", 1)[0].strip()
+        available_ids = [item.split(":", 1)[0].strip() for item in vulkan_devices]
+        device = selected_device if selected_device in available_ids else available_ids[0]
+        selected_device = device
         if progress:
-            progress(f"GPU detectada: {vulkan_devices[0]}. Preparando offload conservador...")
+            selected_label = next((item for item in vulkan_devices if item.split(":", 1)[0].strip() == device), vulkan_devices[0])
+            progress(f"GPU selecionada: {selected_label}. Preparando offload...")
 
     model_path = ensure_model(progress)
     exe = runtime_executable()
@@ -293,6 +301,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8):
             log_handle.close()
             _SERVER_BACKEND = selected_backend
             _SERVER_GPU_LAYERS = selected_layers
+            _SERVER_GPU_DEVICE = requested_device
             atexit.register(stop_local_server)
             if progress:
                 progress(f"IA integrada pronta: {label}")
@@ -319,3 +328,5 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8):
     else:
         guidance = "Não foi possível iniciar a IA integrada em CPU."
     raise RuntimeError(guidance + "\\nLog: " + str(log_path) + "\\n" + detail)
+
+[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]

@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+build/
+build_*/
+dist/
+dist_*/
+*.log
+*.part
+*.bak*
+patch_*.py
+fix_*.py
+test_dark_gpu.py
+models/
+*.gguf

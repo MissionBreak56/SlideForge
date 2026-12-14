@@ -1,4 +1,5 @@
 import atexit
+import hashlib
 import json
 import re
 import os
@@ -8,6 +9,8 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+
+from version import __version__
 
 APP_NAME = "SlideForge"
 MODEL_REPO = "Qwen/Qwen2.5-7B-Instruct-GGUF"
@@ -21,6 +24,10 @@ MODEL_SIZES = {
 }
 MODEL_BASE = "https://huggingface.co/" + MODEL_REPO + "/resolve/main/"
 RUNTIME_RELATIVE = Path("runtime") / "llama"
+GPU_MAX_LAYERS = 28          # camadas Transformer do Qwen2.5-7B
+DEFAULT_CTX_SIZE = 8192
+MIN_CTX_SIZE, MAX_CTX_SIZE = 2048, 32768
+MAX_LOG_BYTES = 5 * 1024 * 1024
 CPU_PORT = 39391
 GPU_PORT = 39392
 PORT = CPU_PORT
@@ -28,6 +35,9 @@ _SERVER = None
 _SERVER_BACKEND = None
 _SERVER_GPU_LAYERS = 0
 _SERVER_GPU_DEVICE = ""
+_SERVER_CTX = DEFAULT_CTX_SIZE
+_SERVER_MODEL = ""
+_REMOTE_HASHES = None
 
 
 def resource_dir():
@@ -71,7 +81,7 @@ def _download(url, destination, progress, label, expected_size):
             part.replace(destination)
             return
 
-        headers = {"User-Agent": "SlideForge/1.1", "Accept": "*/*"}
+        headers = {"User-Agent": "SlideForge/" + __version__, "Accept": "*/*"}
         if existing:
             headers["Range"] = f"bytes={existing}-"
         request = urllib.request.Request(url + "?download=true", headers=headers)
@@ -128,17 +138,85 @@ def _download(url, destination, progress, label, expected_size):
             progress(f"{label}: download verificado e concluído")
 
 
+def _remote_sha256(filename):
+    """SHA-256 publicado pelo Hugging Face (LFS) para um arquivo do modelo; None se indisponível."""
+    global _REMOTE_HASHES
+    if _REMOTE_HASHES is None:
+        _REMOTE_HASHES = {}
+        try:
+            request = urllib.request.Request(
+                f"https://huggingface.co/api/models/{MODEL_REPO}/tree/main",
+                headers={"User-Agent": "SlideForge/" + __version__, "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                for entry in json.loads(response.read().decode("utf-8")):
+                    oid = (entry.get("lfs") or {}).get("oid")
+                    if entry.get("path") and oid:
+                        _REMOTE_HASHES[entry["path"]] = str(oid).lower()
+        except Exception:
+            pass
+    return _REMOTE_HASHES.get(filename)
+
+
+def _file_sha256(path, progress=None, label=""):
+    digest = hashlib.sha256()
+    total = max(1, Path(path).stat().st_size)
+    done = 0
+    last_report = 0.0
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(8 * 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            done += len(chunk)
+            now = time.monotonic()
+            if progress and now - last_report >= 0.5:
+                progress(f"{label}: verificando integridade {done * 100 // total}%")
+                last_report = now
+    return digest.hexdigest()
+
+
+def _marker(path):
+    return Path(str(path) + ".sha256ok")
+
+
+def verify_model_file(path, progress=None, label="Modelo"):
+    """Confere o SHA-256 do arquivo. Retorna True/False, ou None se o hash remoto não pôde ser obtido."""
+    path = Path(path)
+    marker = _marker(path)
+    size = path.stat().st_size
+    if marker.exists() and marker.read_text(encoding="utf-8", errors="ignore").strip() == str(size):
+        return True
+    expected = _remote_sha256(path.name)
+    if not expected:
+        return None
+    if _file_sha256(path, progress, label) != expected:
+        return False
+    marker.write_text(str(size), encoding="utf-8")
+    return True
+
+
 def ensure_model(progress=None):
     folder = model_dir()
     for index, filename in enumerate(MODEL_FILES, start=1):
         target = folder / filename
         expected = MODEL_SIZES[filename]
-        if target.exists() and target.stat().st_size == expected:
-            if progress:
-                progress(f"Modelo verificado: arquivo {index}/2")
-            continue
         label = f"Baixando modelo Qwen 7B ({index}/2)"
-        _download(MODEL_BASE + filename, target, progress, label, expected)
+        if not (target.exists() and target.stat().st_size == expected):
+            _download(MODEL_BASE + filename, target, progress, label, expected)
+        elif progress:
+            progress(f"Modelo verificado: arquivo {index}/2")
+        result = verify_model_file(target, progress, f"Modelo Qwen 7B ({index}/2)")
+        if result is False:
+            target.unlink(missing_ok=True)
+            _marker(target).unlink(missing_ok=True)
+            raise RuntimeError(
+                f"O arquivo {filename} está corrompido (SHA-256 diferente do publicado). "
+                "Ele foi removido; execute novamente para baixar de novo."
+            )
+        if result is None and progress:
+            progress("Aviso: não foi possível obter o SHA-256 publicado; integridade conferida só pelo tamanho.")
     return folder / MODEL_FILES[0]
 
 
@@ -173,7 +251,7 @@ def _wait_ready(process, port=CPU_PORT, timeout=180):
 
 
 def stop_local_server():
-    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE
+    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE, _SERVER_CTX, _SERVER_MODEL
     if _SERVER is not None:
         try:
             _SERVER.terminate()
@@ -187,6 +265,19 @@ def stop_local_server():
     _SERVER_BACKEND = None
     _SERVER_GPU_LAYERS = 0
     _SERVER_GPU_DEVICE = ""
+    _SERVER_CTX = DEFAULT_CTX_SIZE
+    _SERVER_MODEL = ""
+
+
+def server_state():
+    """Estado estruturado do servidor local, para a interface (sem interpretar texto de progresso)."""
+    return {
+        "running": _SERVER_BACKEND is not None,
+        "backend": _SERVER_BACKEND,
+        "layers": _SERVER_GPU_LAYERS,
+        "device": _SERVER_GPU_DEVICE,
+        "ctx_size": _SERVER_CTX,
+    }
 
 
 def list_gpu_devices():
@@ -203,7 +294,7 @@ def list_gpu_devices():
             timeout=15,
             creationflags=flags,
         )
-        output = (result.stdout or "") + "\\n" + (result.stderr or "")
+        output = (result.stdout or "") + "\n" + (result.stderr or "")
         devices = []
         for line in output.splitlines():
             line = line.strip()
@@ -247,7 +338,7 @@ def _find_existing_server(port):
         return None
 
 
-def _server_cli_matches(info, port, backend, layers, device):
+def _server_cli_matches(info, port, backend, layers, device, ctx_size=None, model_path=None):
     """Return true only when an existing process was started with this exact configuration."""
     if not isinstance(info, dict):
         return False
@@ -259,6 +350,15 @@ def _server_cli_matches(info, port, backend, layers, device):
 
     if not port_match or int(port_match.group(1)) != int(port):
         return False
+    if ctx_size is not None:
+        ctx_match = re.search(r"--ctx-size(?:=|\s+)(\d+)", command)
+        if not ctx_match or int(ctx_match.group(1)) != int(ctx_size):
+            return False
+    if model_path:
+        model_match = re.search(r"--model(?:=|\s+)(\"[^\"]+\"|\S+)", command)
+        found = model_match.group(1).strip('"') if model_match else ""
+        if found.replace("/", "\\").lower() != str(model_path).replace("/", "\\").lower():
+            return False
     if backend == "GPU":
         return bool(
             layers_match
@@ -275,7 +375,7 @@ def _stop_owned_existing_server(info, progress=None):
         return False
 
     executable = Path(str(info.get("ExecutablePath") or ""))
-    project_root = (Path.home() / "Downloads" / "SlideForge").resolve()
+    project_root = resource_dir().resolve()
     try:
         owned = (
             executable.name.lower() == "llama-server.exe"
@@ -307,12 +407,22 @@ def _stop_owned_existing_server(info, progress=None):
 
 
 
-def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device=""):
+def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="",
+                        ctx_size=DEFAULT_CTX_SIZE, model_path=""):
     """Start the local inference server and verify that the requested offload is active."""
-    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE
+    global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE, _SERVER_CTX, _SERVER_MODEL
+
+    try:
+        selected_ctx = int(ctx_size or DEFAULT_CTX_SIZE)
+    except (TypeError, ValueError):
+        selected_ctx = DEFAULT_CTX_SIZE
+    selected_ctx = max(MIN_CTX_SIZE, min(MAX_CTX_SIZE, selected_ctx))
+    custom_model = str(model_path or "").strip()
+    if custom_model and not Path(custom_model).is_file():
+        raise RuntimeError(f"O arquivo de modelo personalizado não foi encontrado: {custom_model}")
 
     selected_backend = "GPU" if str(backend).strip().upper() in ("GPU", "VULKAN") else "CPU"
-    selected_layers = max(1, min(28, int(gpu_layers or 8))) if selected_backend == "GPU" else 0
+    selected_layers = max(1, min(GPU_MAX_LAYERS, int(gpu_layers or 8))) if selected_backend == "GPU" else 0
     selected_device = str(gpu_device or "").strip() if selected_backend == "GPU" else ""
     port = GPU_PORT if selected_backend == "GPU" else CPU_PORT
 
@@ -337,12 +447,14 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
         if progress:
             progress(
                 f"GPU selecionada: {selected_label}. "
-                f"Offload solicitado: {selected_layers}/28 camadas."
+                f"Offload solicitado: {selected_layers}/{GPU_MAX_LAYERS} camadas."
             )
 
     if _SERVER is not None and _SERVER.poll() is None:
         same_config = (
             _SERVER_BACKEND == selected_backend
+            and _SERVER_CTX == selected_ctx
+            and _SERVER_MODEL == custom_model
             and (
                 selected_backend == "CPU"
                 or (
@@ -355,7 +467,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             if progress:
                 progress(
                     f"Servidor local ativo com configuração verificada: "
-                    f"{selected_layers}/28 camadas."
+                    f"{selected_layers}/{GPU_MAX_LAYERS} camadas."
                 )
             return f"http://127.0.0.1:{port}/v1"
         stop_local_server()
@@ -367,16 +479,19 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             if response.status == 200:
                 existing = _find_existing_server(port)
                 if _server_cli_matches(
-                    existing, port, selected_backend, selected_layers, selected_device
+                    existing, port, selected_backend, selected_layers, selected_device,
+                    ctx_size=selected_ctx, model_path=custom_model or None,
                 ):
                     if progress:
                         progress(
                             "Reutilizando o servidor local de IA "
-                            f"(configuração verificada): {selected_layers}/28 camadas."
+                            f"(configuração verificada): {selected_layers}/{GPU_MAX_LAYERS} camadas."
                         )
                     _SERVER_BACKEND = selected_backend
                     _SERVER_GPU_LAYERS = selected_layers
                     _SERVER_GPU_DEVICE = selected_device
+                    _SERVER_CTX = selected_ctx
+                    _SERVER_MODEL = custom_model
                     return f"http://127.0.0.1:{port}/v1"
 
                 if not _stop_owned_existing_server(existing, progress):
@@ -402,7 +517,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
     except Exception:
         pass
 
-    model_path = ensure_model(progress)
+    model_file = Path(custom_model) if custom_model else ensure_model(progress)
     exe = runtime_executable()
     log_path = data_dir() / (
         "llama-server-gpu.log" if selected_backend == "GPU" else "llama-server.log"
@@ -414,7 +529,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             "--device", selected_device,
             "--n-gpu-layers", str(selected_layers),
         ]
-        label = f"GPU Vulkan ({selected_device}, {selected_layers}/28 camadas)"
+        label = f"GPU Vulkan ({selected_device}, {selected_layers}/{GPU_MAX_LAYERS} camadas)"
     else:
         acceleration = ["--n-gpu-layers", "0"]
         label = "CPU seguro (GPU desativada)"
@@ -422,11 +537,16 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
     if progress:
         progress(f"Iniciando IA integrada: {label}. Carregando modelo...")
 
+    try:
+        if log_path.exists() and log_path.stat().st_size > MAX_LOG_BYTES:
+            log_path.replace(log_path.with_suffix(".log.1"))
+    except OSError:
+        pass
     log_handle = open(log_path, "ab")
     command = [
-        str(exe), "--model", str(model_path),
+        str(exe), "--model", str(model_file),
         "--host", "127.0.0.1", "--port", str(port),
-        "--ctx-size", "8192", "--threads", str(threads),
+        "--ctx-size", str(selected_ctx), "--threads", str(threads),
         "--threads-batch", str(threads),
         "--batch-size", "128", "--ubatch-size", "64",
         "--parallel", "1", "--alias", "slideforge-local",
@@ -450,6 +570,8 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             _SERVER_BACKEND = selected_backend
             _SERVER_GPU_LAYERS = selected_layers
             _SERVER_GPU_DEVICE = selected_device
+            _SERVER_CTX = selected_ctx
+            _SERVER_MODEL = custom_model
             atexit.register(stop_local_server)
             if progress:
                 progress(f"IA integrada pronta: {label}")

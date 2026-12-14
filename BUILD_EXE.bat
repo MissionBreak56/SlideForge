@@ -4,6 +4,7 @@ cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
     echo ERRO: ambiente Python .venv nao encontrado.
+    echo Crie com: py -3.11 -m venv .venv ^&^& .venv\Scripts\activate ^&^& pip install -r requirements-dev.txt
     pause
     exit /b 1
 )
@@ -15,7 +16,7 @@ if not exist "runtime\llama\llama-server.exe" (
 )
 
 call ".venv\Scripts\activate.bat"
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name SlideForge --distpath dist_offloadfix --workpath build_offloadfix --add-data "runtime\llama;runtime\llama" main.py
+python -m PyInstaller --noconfirm --clean SlideForge.spec
 if errorlevel 1 (
     echo.
     echo FALHA NA COMPILACAO.
@@ -25,5 +26,5 @@ if errorlevel 1 (
 
 echo.
 echo BUILD CONCLUIDO:
-echo %CD%\dist_offloadfix\SlideForge\SlideForge.exe
+echo %CD%\dist\SlideForge\SlideForge.exe
 pause

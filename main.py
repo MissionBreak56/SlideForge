@@ -12,7 +12,10 @@ from PySide6.QtWidgets import (
     QScrollArea, QCheckBox, QFrame, QStackedWidget, QProgressBar, QGridLayout,
     QButtonGroup, QSizePolicy, QSystemTrayIcon, QMenu
 )
-from local_ai import stop_local_server, list_gpu_devices
+from local_ai import (
+    stop_local_server, list_gpu_devices, server_state,
+    GPU_MAX_LAYERS, MIN_CTX_SIZE, MAX_CTX_SIZE,
+)
 import storage
 from storage import (
     load_settings, save_settings, clean_name, save_project,
@@ -20,7 +23,7 @@ from storage import (
 )
 from themes import THEMES
 from textutils import word_count
-from generation import generate_plan, regenerate_slide
+from generation import generate_plan, regenerate_slide, GenerationCancelled
 from pptx_export import make_pptx
 
 def qcolor(value):
@@ -50,19 +53,37 @@ def make_app_icon():
 class Worker(QThread):
     done = Signal(object)
     failed = Signal(str)
+    cancelled = Signal(str)
     progress = Signal(str)
 
     def __init__(self, function, args):
         super().__init__()
         self.function = function
         self.args = args
+        self._cancel_requested = False
+
+    def cancel(self):
+        self._cancel_requested = True
+
+    def is_cancelled(self):
+        return self._cancel_requested
 
     def run(self):
         try:
-            result = self.function(*self.args, progress=self.progress.emit)
-            self.done.emit(result)
+            result = self.function(
+                *self.args, progress=self.progress.emit, cancelled=self.is_cancelled
+            )
+            if self._cancel_requested:
+                self.cancelled.emit("Geração cancelada pelo usuário.")
+            else:
+                self.done.emit(result)
+        except GenerationCancelled as exc:
+            self.cancelled.emit(str(exc))
         except Exception as exc:
-            self.failed.emit(str(exc))
+            if self._cancel_requested:
+                self.cancelled.emit("Geração cancelada pelo usuário.")
+            else:
+                self.failed.emit(str(exc))
 
 class ThemeTile(QFrame):
     clicked = Signal(str)
@@ -431,6 +452,7 @@ class ProjectEditor(QDialog):
 
 class CreatePage(QWidget):
     generate_requested = Signal(dict)
+    cancel_requested = Signal()
 
     def __init__(self, settings):
         super().__init__()
@@ -560,6 +582,11 @@ class CreatePage(QWidget):
         self.generate_button.setMinimumWidth(230)
         self.generate_button.clicked.connect(self.request_generate)
         row.addWidget(self.generate_button)
+        self.cancel_button = QPushButton("Cancelar")
+        self.cancel_button.setMinimumHeight(48)
+        self.cancel_button.setVisible(False)
+        self.cancel_button.clicked.connect(self.request_cancel)
+        row.addWidget(self.cancel_button)
         self.status = QLabel("IA local integrada em CPU • Pesquisa na web opcional")
         self.status.setObjectName("MutedLabel")
         row.addWidget(self.status, 1)
@@ -615,8 +642,16 @@ class CreatePage(QWidget):
         }
         self.generate_requested.emit(payload)
 
+    def request_cancel(self):
+        self.cancel_button.setEnabled(False)
+        self.status.setText("Cancelando... aguarde a interrupção da IA.")
+        self.cancel_requested.emit()
+
     def set_busy(self, busy, status=None):
         self.generate_button.setEnabled(not busy)
+        self.cancel_button.setVisible(busy)
+        if not busy:
+            self.cancel_button.setEnabled(True)
         self.progress.setVisible(busy)
         if status:
             self.status.setText(status)
@@ -803,8 +838,8 @@ class SettingsPage(QWidget):
         self.gpu_device.addItem("Detecção automática", "")
         saved_gpu_device = str(settings.get("gpu_device", ""))
         self.gpu_layers = QSpinBox()
-        self.gpu_layers.setRange(1, 28)
-        self.gpu_layers.setValue(max(1, min(28, int(settings.get("gpu_layers", 8) or 8))))
+        self.gpu_layers.setRange(1, GPU_MAX_LAYERS)
+        self.gpu_layers.setValue(max(1, min(GPU_MAX_LAYERS, int(settings.get("gpu_layers", 8) or 8))))
         self.gpu_layers.setSuffix(" camadas")
         self.gpu_layers.setMinimumHeight(42)
         self.gpu_layers.setAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -851,9 +886,35 @@ class SettingsPage(QWidget):
         warning.setObjectName("WarningLabel")
         self.gpu_warning = warning
 
+        self.ctx_size = QSpinBox()
+        self.ctx_size.setRange(MIN_CTX_SIZE, MAX_CTX_SIZE)
+        self.ctx_size.setSingleStep(1024)
+        self.ctx_size.setValue(int(settings.get("ctx_size", 8192) or 8192))
+        self.ctx_size.setSuffix(" tokens")
+        self.ctx_size.setMinimumHeight(42)
+        self.ctx_size.setToolTip(
+            "Tamanho do contexto do llama.cpp. Valores maiores aceitam mais texto, "
+            "mas consomem mais memória. O padrão (8192) funciona bem para o Qwen 7B."
+        )
+        self.model_path = QLineEdit(settings.get("model_path", ""))
+        self.model_path.setPlaceholderText("Vazio = Qwen2.5-7B-Instruct baixado automaticamente")
+        self.model_path.setToolTip("Caminho de um arquivo .gguf próprio (opcional).")
+        browse_model = QPushButton("Procurar...")
+        browse_model.clicked.connect(self.browse_model_file)
+        model_row = QHBoxLayout()
+        model_row.addWidget(self.model_path, 1)
+        model_row.addWidget(browse_model)
+        self.searxng_url = QLineEdit(settings.get("searxng_url", ""))
+        self.searxng_url.setPlaceholderText("Opcional: https://sua-instancia-searxng (vazio = DuckDuckGo)")
+        self.searxng_url.setToolTip(
+            "Instância SearXNG com formato JSON habilitado. Se falhar, o SlideForge usa o DuckDuckGo."
+        )
         acceleration_form = QFormLayout()
         acceleration_form.addRow("Processador de inferência", self.backend)
         acceleration_form.addRow("Offload inicial", self.gpu_layers)
+        acceleration_form.addRow("Contexto", self.ctx_size)
+        acceleration_form.addRow("Modelo GGUF próprio", model_row)
+        acceleration_form.addRow("Pesquisa (SearXNG)", self.searxng_url)
         acceleration_layout.addLayout(acceleration_form)
         acceleration_layout.addWidget(self.offload_help)
         acceleration_layout.addWidget(self.gpu_info)
@@ -887,6 +948,14 @@ class SettingsPage(QWidget):
         self.backend.currentIndexChanged.connect(self.update_acceleration_state)
         self.gpu_layers.valueChanged.connect(self.update_acceleration_state)
         self.update_acceleration_state()
+
+    def browse_model_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Escolher modelo GGUF", self.model_path.text() or str(Path.home()),
+            "Modelos GGUF (*.gguf)"
+        )
+        if path:
+            self.model_path.setText(path)
 
     def start_gpu_scan(self):
         if self._gpu_scan_done:
@@ -935,7 +1004,7 @@ class SettingsPage(QWidget):
         elif self.backend.currentData() == "GPU":
             message = (
                 f"Configuração atual: GPU Vulkan • "
-                f"{self.gpu_layers.value()} de 28 camadas solicitadas para a VRAM."
+                f"{self.gpu_layers.value()} de {GPU_MAX_LAYERS} camadas solicitadas para a VRAM."
             )
         else:
             message = "Configuração atual: CPU • inferência sem offload para a GPU."
@@ -953,6 +1022,8 @@ class SettingsPage(QWidget):
                 gpu_item.setEnabled(bool(self.vulkan_devices))
         self.gpu_layers.setEnabled(local and self.backend.currentData() == "GPU")
         self.gpu_device.setEnabled(local and self.backend.currentData() == "GPU")
+        self.ctx_size.setEnabled(local)
+        self.model_path.setEnabled(local)
         if local:
             self.url.setText("")
             self.model.setText("Qwen2.5-7B-Instruct (Q4_K_M)")
@@ -974,7 +1045,7 @@ class SettingsPage(QWidget):
                 self,
                 "Ativar GPU",
                 "A GPU será usada na próxima geração local. Neste computador já ocorreu perda de sinal "
-                "de vídeo em um teste anterior. Salve seus trabalhos antes de continuar.\\n\\n"
+                "de vídeo em um teste anterior. Salve seus trabalhos antes de continuar.\n\n"
                 "Deseja salvar esta configuração?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
@@ -990,6 +1061,9 @@ class SettingsPage(QWidget):
             "inference_backend": backend,
             "gpu_layers": self.gpu_layers.value(),
             "gpu_device": str(self.gpu_device.currentData() or ""),
+            "ctx_size": self.ctx_size.value(),
+            "model_path": self.model_path.text().strip(),
+            "searxng_url": self.searxng_url.text().strip(),
             "ui_theme": "dark" if self.theme_switch.isChecked() else "light",
         })
 
@@ -1133,6 +1207,7 @@ class Window(QMainWindow):
         root.addWidget(self.stack, 1)
 
         self.create_page.generate_requested.connect(self.generate)
+        self.create_page.cancel_requested.connect(self.cancel_generation)
         self.library_page.open_requested.connect(self.open_project)
         self.settings_page.save_requested.connect(self.save_config)
         self.settings_page.theme_changed.connect(self.set_theme_preference)
@@ -1171,17 +1246,17 @@ class Window(QMainWindow):
             mode = page.mode.currentText() if page is not None else self.settings.get("mode", "Local (IA integrada)")
         backend = str(backend or "CPU").upper()
         local = str(mode).startswith("Local")
-        layers = max(1, min(28, int(layers or 8)))
+        layers = max(1, min(GPU_MAX_LAYERS, int(layers or 8)))
         if not local:
             text = "IA online selecionada" + chr(10) + "CPU/GPU local não utilizada"
         elif backend == "GPU":
-            text = "GPU Vulkan selecionada" + chr(10) + f"Offload: {layers}/28 camadas"
+            text = "GPU Vulkan selecionada" + chr(10) + f"Offload: {layers}/{GPU_MAX_LAYERS} camadas"
         else:
             text = "CPU selecionada" + chr(10) + "Offload: 0 camadas • GPU desativada"
 
         saved_backend = str(self.settings.get("inference_backend", "CPU")).upper()
         saved_mode = str(self.settings.get("mode", "Local (IA integrada)"))
-        saved_layers = max(1, min(28, int(self.settings.get("gpu_layers", 8) or 8)))
+        saved_layers = max(1, min(GPU_MAX_LAYERS, int(self.settings.get("gpu_layers", 8) or 8)))
         if local and (backend != saved_backend or str(mode) != saved_mode or (backend == "GPU" and layers != saved_layers)):
             text += chr(10) + "Alteração ainda não salva"
         elif local:
@@ -1191,7 +1266,7 @@ class Window(QMainWindow):
             "IA local • GPU Vulkan" if backend == "GPU" else "IA local • CPU"
         )
         if local and backend == "GPU":
-            selected_mode += f" • {layers}/28 camadas"
+            selected_mode += f" • {layers}/{GPU_MAX_LAYERS} camadas"
 
         if self._active_mode == "Online":
             active_line = "Última execução iniciada: Online (API compatível)"
@@ -1199,7 +1274,7 @@ class Window(QMainWindow):
             active = "GPU Vulkan" if self._active_backend == "GPU" else "CPU"
             active_line = f"Última execução iniciada: IA local • {active}"
             if self._active_backend == "GPU":
-                active_line += f" • {self._active_gpu_layers}/28 camadas"
+                active_line += f" • {self._active_gpu_layers}/{GPU_MAX_LAYERS} camadas"
         else:
             active_line = "Execução nesta sessão: ainda não iniciada"
 
@@ -1331,7 +1406,7 @@ class Window(QMainWindow):
         save_settings(self.settings)
         if str(self.settings.get("inference_backend", "CPU")).upper() == "GPU":
             self._backend_activity = (
-                f"Offload salvo: {self.settings.get('gpu_layers', 8)}/28 camadas; "
+                f"Offload salvo: {self.settings.get('gpu_layers', 8)}/{GPU_MAX_LAYERS} camadas; "
                 "será aplicado na próxima geração local."
             )
         else:
@@ -1356,33 +1431,62 @@ class Window(QMainWindow):
         self.worker = Worker(generate_plan, args)
         self.worker.done.connect(self.generation_done)
         self.worker.failed.connect(self.generation_failed)
+        self.worker.cancelled.connect(self.generation_cancelled)
+        self._active_mode = (
+            "Local" if str(self.settings.get("mode", "")).startswith("Local") else "Online"
+        )
+        self._sync_backend_state()
+
         def on_progress(message):
-            self.create_page.set_busy(True, message)
-            message_text = str(message)
-            if "IA online selecionada para esta execução." in message_text:
-                self._active_mode = "Online"
-                self._active_backend = None
-                self._active_gpu_layers = 0
-                self._backend_activity = "Requisição preparada para o provedor online."
-                self.refresh_backend_indicator()
-            elif "IA integrada pronta:" in message_text:
-                self._active_mode = "Local"
-                self._active_backend = "GPU" if "GPU Vulkan" in message_text else "CPU"
-                match = re.search(r"(\d+) camadas", message_text)
-                self._active_gpu_layers = int(match.group(1)) if match and self._active_backend == "GPU" else 0
-                self._backend_activity = "Servidor local inicializado."
-                self.refresh_backend_indicator()
-            elif "Reutilizando o servidor local de IA" in message_text:
-                self._active_mode = "Local"
-                self._active_backend = str(self.settings.get("inference_backend", "CPU")).upper()
-                self._active_gpu_layers = int(self.settings.get("gpu_layers", 8) or 8) if self._active_backend == "GPU" else 0
-                self._backend_activity = "Servidor local existente reutilizado."
-                self.refresh_backend_indicator()
-            elif "Iniciando IA integrada:" in message_text or "GPU detectada:" in message_text:
-                self._backend_activity = "Inicializando o mecanismo escolhido..."
-                self.refresh_backend_indicator(activity=self._backend_activity)
+            if not self.worker.is_cancelled():
+                self.create_page.set_busy(True, message)
+            self._sync_backend_state()
         self.worker.progress.connect(on_progress)
         self.worker.start()
+
+    def cancel_generation(self):
+        worker = getattr(self, "worker", None)
+        if worker is None or not worker.isRunning():
+            return
+        worker.cancel()
+        if str(self.settings.get("mode", "")).startswith("Local"):
+            # Encerrar o servidor interrompe a requisição em andamento imediatamente.
+            stop_local_server()
+
+    def generation_cancelled(self, message):
+        self.create_page.set_busy(False, "Geração cancelada.")
+        self.library_page.refresh()
+        self.refresh_backend_indicator(activity="Geração cancelada pelo usuário.")
+        QMessageBox.information(self, "Geração cancelada", message)
+
+    def _sync_backend_state(self):
+        """Atualiza o indicador a partir do estado estruturado do servidor, sem ler texto de log."""
+        if self._active_mode == "Online":
+            activity = "Requisição preparada para o provedor online."
+            key = ("Online", None, 0, activity)
+            if getattr(self, "_last_backend_key", None) != key:
+                self._last_backend_key = key
+                self._active_backend = None
+                self._active_gpu_layers = 0
+                self._backend_activity = activity
+                self.refresh_backend_indicator()
+            return
+        state = server_state()
+        if state["running"]:
+            backend = state["backend"]
+            layers = state["layers"] if backend == "GPU" else 0
+            activity = "Servidor local ativo."
+        else:
+            backend, layers = None, 0
+            activity = "Inicializando o mecanismo escolhido..."
+        key = ("Local", backend, layers, activity)
+        if getattr(self, "_last_backend_key", None) == key:
+            return
+        self._last_backend_key = key
+        self._active_backend = backend
+        self._active_gpu_layers = layers
+        self._backend_activity = activity
+        self.refresh_backend_indicator(activity=None if backend else activity)
 
     def generation_done(self, plan):
         self.create_page.set_busy(False, "Roteiro criado. Revise e edite antes de exportar.")

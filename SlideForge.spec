@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+# Fonte única da compilação. Gere com: BUILD_EXE.bat  (ou: python -m PyInstaller --noconfirm --clean SlideForge.spec)
+# Saída: dist\SlideForge\SlideForge.exe (modo onedir)
 
 
 a = Analysis(
@@ -6,7 +8,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('runtime/llama', 'runtime/llama')],
-    hiddenimports=[],
+    hiddenimports=['keyring.backends.Windows', 'win32ctypes.core'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -25,7 +27,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,  # UPX aumenta falsos positivos de antivírus e não ajuda no modo onedir
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -38,7 +40,6 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
-    upx_exclude=[],
+    upx=False,
     name='SlideForge',
 )

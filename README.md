@@ -12,6 +12,8 @@ Aplicativo Windows para criar apresentações PowerPoint editáveis com IA local
 - Inferência local por CPU ou GPU Vulkan via llama.cpp.
 - Offload GPU configurável de 1 a 28 camadas, com verificação dos argumentos reais do servidor.
 - Minimização para a bandeja do Windows.
+- Botão Cancelar na geração, contexto configurável, modelo GGUF próprio e pesquisa via SearXNG (opcionais).
+- Chave de API guardada no Cofre de Credenciais do Windows.
 - Recuperação de títulos e focos repetidos entre blocos do roteiro.
 - Normalização de respostas em que o modelo retorna um único slide como objeto JSON.
 
@@ -20,7 +22,7 @@ A distribuição é compilada em modo onedir. O executável abre diretamente, se
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist_offloadfix\SlideForge\SlideForge.exe. Mantenha toda a pasta dist_offloadfix\SlideForge; o EXE depende dos arquivos ao lado dele.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge; o EXE depende dos arquivos ao lado dele.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64.
@@ -31,26 +33,24 @@ Abra com ABRIR_SLIDEFORGE.bat ou execute dist_offloadfix\SlideForge\SlideForge.e
 ## Desenvolvimento
 1. Crie um ambiente virtual: py -3.11 -m venv .venv.
 2. Ative: .venv\Scripts\activate.
-3. Instale: pip install -r requirements.txt.
+3. Instale: pip install -r requirements-dev.txt (ou requirements.lock para versões fixadas).
 4. Coloque o runtime em runtime\llama\, incluindo llama-server.exe e suas DLLs.
 5. Execute: python main.py.
 
 Para gerar a distribuição otimizada, execute BUILD_EXE.bat.
 
 ## Testes
-- python test_startup.py: confirma inicialização sem varredura Vulkan e imports pesados adiados.
-- python test_long_generation.py: valida a geração simulada de 24 slides, respostas vazias e recuperação de tentativas.
-- python test_outline_fallback.py: verifica a reconstrução slide por slide quando um bloco do roteiro retorna vazio.
-- python test_outline_cross_chunk_duplicates.py: verifica a recuperação de títulos/focos repetidos entre blocos do roteiro.
-- python test_single_slide_object_normalization.py: valida respostas do modelo que retornam um objeto em vez de uma lista de um elemento.
-- python test_local_ai_offload.py: valida a correspondência entre o offload solicitado e os argumentos reais do servidor.
-- python test_generation_recovery.py: verifica preservação de slides quando a geração é interrompida.
-- python test_search_fallback.py: confirma que a indisponibilidade da pesquisa web não bloqueia a IA.
-- python test_project_io.py: valida leitura, gravação atômica e limpeza de rascunhos.
-- python test_pptx_layouts.py: verifica exportação e distribuição visual dos layouts.
-- python test_search_provider.py e python test_websearch.py: verificam pesquisa web real.
-- python test_tray_status.py: verifica indicador, temas e bandeja.
+Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `ruff check .`.
+
+- Os cenários ficam em `tests/scripts/check_*.py` e são executados pelo `tests/test_scripts.py`.
+- Os testes que acessam a internet (`check_websearch.py`, `check_search_provider.py`) só rodam com `python -m pytest --network`.
 - Os testes simulados não substituem uma geração completa com o modelo real.
+
+## Release
+Envie uma tag `vX.Y.Z` (`git tag v2.2.0 && git push origin v2.2.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP na página de Releases.
+
+## Licença
+MIT (veja `LICENSE`).
 
 ## Runtime e dados
 O runtime llama.cpp e os binários compilados não são versionados. O modelo GGUF e os projetos dos usuários ficam em %LOCALAPPDATA%\SlideForge e não devem ser removidos durante a limpeza desta pasta.

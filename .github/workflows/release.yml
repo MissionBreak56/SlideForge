@@ -1,0 +1,46 @@
+name: Release
+
+# Publica uma release ao enviar uma tag, por exemplo: git tag v2.2.0 && git push origin v2.2.0
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: python -m pytest
+
+      - name: Baixar runtime llama.cpp (Vulkan, Windows x64)
+        shell: pwsh
+        run: |
+          gh release download --repo ggml-org/llama.cpp --pattern "llama-*-bin-win-vulkan-x64.zip" --dir llama_dl
+          Expand-Archive -Path (Get-ChildItem llama_dl\*.zip | Select-Object -First 1).FullName -DestinationPath llama_x -Force
+          $server = Get-ChildItem llama_x -Recurse -Filter llama-server.exe | Select-Object -First 1
+          if (-not $server) { throw "llama-server.exe não encontrado no pacote do llama.cpp" }
+          Copy-Item "$($server.DirectoryName)\*" runtime\llama -Recurse -Force
+
+      - name: Compilar (PyInstaller, onedir)
+        run: python -m PyInstaller --noconfirm --clean SlideForge.spec
+
+      - name: Empacotar
+        shell: pwsh
+        run: Compress-Archive -Path dist\SlideForge -DestinationPath "SlideForge-${{ github.ref_name }}-windows-x64.zip"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: SlideForge-${{ github.ref_name }}-windows-x64.zip
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: false

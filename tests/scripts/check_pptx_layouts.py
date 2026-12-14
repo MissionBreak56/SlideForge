@@ -2,8 +2,6 @@ import tempfile
 from pathlib import Path
 import main
 import pptx_export
-import generation
-import storage
 
 bullet_texts = [
     "Primeiro conteúdo detalhado para esta apresentação.",

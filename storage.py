@@ -10,26 +10,89 @@ SETTINGS = APP_DIR / "settings.json"
 PROJECTS_DIR = APP_DIR / "projects"
 
 
+KEY_SERVICE = "SlideForge"
+KEY_USER = "api_key"
+
+
+def _keyring():
+    """Módulo keyring (Windows Credential Manager) ou None se indisponível."""
+    try:
+        import keyring
+        return keyring
+    except Exception:
+        return None
+
+
+def _read_secret():
+    ring = _keyring()
+    if ring is None:
+        return None
+    try:
+        return ring.get_password(KEY_SERVICE, KEY_USER)
+    except Exception:
+        return None
+
+
+def _write_secret(value):
+    """Guarda (ou apaga) a chave no cofre do sistema. Retorna True se o cofre foi usado."""
+    ring = _keyring()
+    if ring is None:
+        return False
+    try:
+        if value:
+            ring.set_password(KEY_SERVICE, KEY_USER, value)
+        else:
+            try:
+                ring.delete_password(KEY_SERVICE, KEY_USER)
+            except Exception:
+                pass
+        return True
+    except Exception:
+        return False
+
+
 def load_settings():
     try:
         settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
     except Exception:
+        settings = {}
+    if not isinstance(settings, dict):
         settings = {}
     if str(settings.get("mode", "")).startswith("Local"):
         settings.update({"mode": "Local (IA integrada)", "url": "", "model": "Qwen2.5-7B-Instruct (Q4_K_M)", "key": ""})
     settings.setdefault("mode", "Local (IA integrada)")
     settings.setdefault("url", "")
     settings.setdefault("model", "Qwen2.5-7B-Instruct (Q4_K_M)")
-    settings.setdefault("key", "")
+    legacy_key = str(settings.get("key", "") or "")
+    settings["key"] = legacy_key
+    if not str(settings["mode"]).startswith("Local"):
+        stored = _read_secret()
+        if stored:
+            settings["key"] = stored
+        elif legacy_key and _write_secret(legacy_key):
+            # Migra a chave que estava em texto puro no settings.json para o cofre do sistema.
+            try:
+                SETTINGS.write_text(
+                    json.dumps({**settings, "key": ""}, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError:
+                pass
     settings.setdefault("theme", "Midnight")
     settings.setdefault("ui_theme", "light")
     settings.setdefault("inference_backend", "CPU")
     settings.setdefault("gpu_layers", 8)
+    settings.setdefault("ctx_size", 8192)
+    settings.setdefault("model_path", "")
+    settings.setdefault("searxng_url", "")
     return settings
 
 def save_settings(settings):
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    data = dict(settings)
+    secret = str(data.get("key", "") or "")
+    if _write_secret(secret):
+        data["key"] = ""
+    SETTINGS.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 def clean_name(value):
     value = re.sub(r"[^\w -]", "", str(value), flags=re.UNICODE).strip()

@@ -2,19 +2,53 @@
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import quote, urlparse, parse_qs, urljoin
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener
+import ipaddress
 import json
 import re
+import socket
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36 SlideForge/2.1"
+from version import __version__
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36 SlideForge/" + __version__
 
 def _plain(value):
     value = unescape(re.sub(r"<[^>]+>", " ", value or ""))
     return re.sub(r"\s+", " ", value).strip()
 
-def _get(url, limit=2_000_000, timeout=22):
+def is_public_url(url):
+    """True apenas para URLs http(s) cujo host resolve somente para endereços públicos."""
+    try:
+        parsed = urlparse(str(url))
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for info in infos:
+            address = ipaddress.ip_address(info[4][0].split("%")[0])
+            if (address.is_private or address.is_loopback or address.is_link_local
+                    or address.is_reserved or address.is_multicast or address.is_unspecified):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+class _SafeRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not is_public_url(newurl):
+            raise ValueError("redirecionamento para endereço não público bloqueado")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _get(url, limit=2_000_000, timeout=22, allow_private=False):
+    if not allow_private and not is_public_url(url):
+        raise ValueError("URL bloqueada: somente endereços públicos http(s) são permitidos")
     req = Request(url, headers={"User-Agent": UA, "Accept": "text/html,application/json,*/*"})
-    with urlopen(req, timeout=timeout) as response:
+    opener = build_opener() if allow_private else build_opener(_SafeRedirects())
+    with opener.open(req, timeout=timeout) as response:
         return response.read(limit)
 
 class _DDGParser(HTMLParser):
@@ -157,7 +191,38 @@ def _search_duckduckgo(query, max_results):
     return results
 
 
-def search_web(query, max_results=8, progress=None):
+def _search_searxng(base_url, query, max_results):
+    """Consulta uma instância SearXNG (JSON) configurada pelo usuário; pode ser local/privada."""
+    base = str(base_url).strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        raise ValueError("URL do SearXNG inválida")
+    payload = _get(
+        base + "/search?format=json&q=" + quote(query), 1_500_000, 18, allow_private=True
+    )
+    data = json.loads(payload.decode("utf-8", "replace"))
+    results = []
+    seen = set()
+    for item in data.get("results", []):
+        url = str(item.get("url", "")).strip()
+        title = _plain(item.get("title", ""))
+        if not title or not url.startswith(("https://", "http://")):
+            continue
+        key = url.split("#")[0]
+        if key in seen:
+            continue
+        seen.add(key)
+        results.append({
+            "title": title[:240], "url": url[:1000],
+            "snippet": _plain(item.get("content", ""))[:1400],
+            "domain": urlparse(url).netloc.replace("www.", "") or "Web",
+            "kind": "Página web",
+        })
+        if len(results) >= max_results:
+            break
+    return results
+
+
+def search_web(query, max_results=8, progress=None, searxng_url=None):
     """Search for sources, but never make optional web research block slide generation."""
     query = (query or "").strip()
     max_results = max(1, min(20, int(max_results or 8)))
@@ -180,10 +245,16 @@ def search_web(query, max_results=8, progress=None):
             results.extend(_wikipedia(candidate, max_results=min(2, max_results)))
         except Exception as exc:
             search_errors.append(type(exc).__name__)
-        try:
-            results.extend(_search_duckduckgo(candidate, max_results))
-        except Exception as exc:
-            search_errors.append(type(exc).__name__)
+        if searxng_url:
+            try:
+                results.extend(_search_searxng(searxng_url, candidate, max_results))
+            except Exception as exc:
+                search_errors.append(type(exc).__name__)
+        if not results or not searxng_url:
+            try:
+                results.extend(_search_duckduckgo(candidate, max_results))
+            except Exception as exc:
+                search_errors.append(type(exc).__name__)
 
         unique = []
         seen = set()

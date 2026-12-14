@@ -3,6 +3,8 @@ import tempfile
 from pathlib import Path
 
 import main
+import generation
+import storage
 
 
 calls = {"chunk": 0, "fallback": 0, "content": 0}
@@ -82,16 +84,16 @@ def fake_request(client, model, messages, max_tokens=1800, temperature=0.35):
 
 with tempfile.TemporaryDirectory() as temp_dir:
     original = {
-        "projects_dir": main.PROJECTS_DIR,
-        "make_client": main.make_client,
-        "search_web": main.search_web,
-        "request_json": main.request_json,
+        "projects_dir": storage.PROJECTS_DIR,
+        "make_client": generation.make_client,
+        "search_web": generation.search_web,
+        "request_json": generation.request_json,
     }
     try:
-        main.PROJECTS_DIR = Path(temp_dir)
-        main.make_client = lambda settings, progress=None: (object(), "mock")
-        main.search_web = lambda query, max_results=8, progress=None: []
-        main.request_json = fake_request
+        storage.PROJECTS_DIR = Path(temp_dir)
+        generation.make_client = lambda settings, progress=None: (object(), "mock")
+        generation.search_web = lambda query, max_results=8, progress=None: []
+        generation.request_json = fake_request
 
         plan = main.generate_plan(
             {}, "Tema de recuperação", "Público geral", 8, "Midnight", "",
@@ -108,10 +110,10 @@ with tempfile.TemporaryDirectory() as temp_dir:
         assert any("reconstruído slide por slide" in item for item in progress_events)
         assert not list(Path(temp_dir).glob("RECUPERACAO-*.json"))
     finally:
-        main.PROJECTS_DIR = original["projects_dir"]
-        main.make_client = original["make_client"]
-        main.search_web = original["search_web"]
-        main.request_json = original["request_json"]
+        storage.PROJECTS_DIR = original["projects_dir"]
+        generation.make_client = original["make_client"]
+        generation.search_web = original["search_web"]
+        generation.request_json = original["request_json"]
 
 
 print("OUTLINE_EMPTY_BLOCK_RECOVERY_OK", calls, "slides", len(plan["slides"]))

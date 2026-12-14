@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 
 import main
+import generation
+import storage
 from PySide6.QtWidgets import QApplication
 
 gpu_calls = []

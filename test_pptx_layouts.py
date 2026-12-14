@@ -1,6 +1,9 @@
 import tempfile
 from pathlib import Path
 import main
+import pptx_export
+import generation
+import storage
 
 bullet_texts = [
     "Primeiro conteúdo detalhado para esta apresentação.",
@@ -28,7 +31,7 @@ for layout in ("cards", "comparison", "process", "standard"):
         main.make_pptx(plan, target, "Midnight")
         assert target.exists() and target.stat().st_size > 10000
         assert not target.with_name(target.name + ".tmp").exists()
-        main._load_pptx()
-        prs = main.Presentation(target)
+        pptx_export._load_pptx()
+        prs = pptx_export.Presentation(target)
         assert len(prs.slides) == 2  # cover + one content slide
 print("PPTX_LAYOUTS_FIVE_ITEMS_OK")

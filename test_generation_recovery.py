@@ -4,13 +4,15 @@ import tempfile
 from pathlib import Path
 
 import main
+import generation
+import storage
 
 calls = {"outline": 0, "content": 0}
 original = {
-    "make_client": main.make_client,
-    "search_web": main.search_web,
-    "request_json": main.request_json,
-    "projects_dir": main.PROJECTS_DIR,
+    "make_client": generation.make_client,
+    "search_web": generation.search_web,
+    "request_json": generation.request_json,
+    "projects_dir": storage.PROJECTS_DIR,
 }
 
 def fake_request(client, model, messages, max_tokens=1800, temperature=0.35):
@@ -64,10 +66,10 @@ def fake_request(client, model, messages, max_tokens=1800, temperature=0.35):
 
 try:
     with tempfile.TemporaryDirectory() as temp_dir:
-        main.PROJECTS_DIR = Path(temp_dir)
-        main.make_client = lambda settings, progress=None: (object(), "mock")
-        main.search_web = lambda query, max_results=8, progress=None: []
-        main.request_json = fake_request
+        storage.PROJECTS_DIR = Path(temp_dir)
+        generation.make_client = lambda settings, progress=None: (object(), "mock")
+        generation.search_web = lambda query, max_results=8, progress=None: []
+        generation.request_json = fake_request
 
         try:
             main.generate_plan(
@@ -89,7 +91,7 @@ try:
         assert calls["content"] == 4, calls
         print("PARTIAL_GENERATION_RECOVERY_OK", checkpoint_path.name, "slides", len(recovered["slides"]))
 finally:
-    main.make_client = original["make_client"]
-    main.search_web = original["search_web"]
-    main.request_json = original["request_json"]
-    main.PROJECTS_DIR = original["projects_dir"]
+    generation.make_client = original["make_client"]
+    generation.search_web = original["search_web"]
+    generation.request_json = original["request_json"]
+    storage.PROJECTS_DIR = original["projects_dir"]

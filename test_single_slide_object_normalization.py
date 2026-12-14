@@ -3,6 +3,8 @@ import tempfile
 from pathlib import Path
 
 import main
+import generation
+import storage
 
 
 def single_slide_object(title, section="Seção"):
@@ -33,12 +35,12 @@ outline_data = {
         "layout": "standard",
     },
 }
-assert main.validate_outline(outline_data, 1) == []
+assert generation.validate_outline(outline_data, 1) == []
 assert isinstance(outline_data["slides"], list)
 assert len(outline_data["slides"]) == 1
 
 content_data = {"slides": single_slide_object("Conceito 1")}
-assert main.validate_slide_batch(content_data, [{"title": "Conceito 1"}], "Detalhado") == []
+assert generation.validate_slide_batch(content_data, [{"title": "Conceito 1"}], "Detalhado") == []
 assert isinstance(content_data["slides"], list)
 assert len(content_data["slides"]) == 1
 
@@ -69,16 +71,16 @@ def fake_request(client, model, messages, max_tokens=1800, temperature=0.35):
 
 with tempfile.TemporaryDirectory() as temp_dir:
     original = (
-        main.PROJECTS_DIR,
-        main.make_client,
-        main.search_web,
-        main.request_json,
+        storage.PROJECTS_DIR,
+        generation.make_client,
+        generation.search_web,
+        generation.request_json,
     )
     try:
-        main.PROJECTS_DIR = Path(temp_dir)
-        main.make_client = lambda settings, progress=None: (object(), "mock")
-        main.search_web = lambda query, max_results=8, progress=None: []
-        main.request_json = fake_request
+        storage.PROJECTS_DIR = Path(temp_dir)
+        generation.make_client = lambda settings, progress=None: (object(), "mock")
+        generation.search_web = lambda query, max_results=8, progress=None: []
+        generation.request_json = fake_request
 
         plan = main.generate_plan(
             {}, "Tema de teste", "Público geral", 3, "Midnight", "",
@@ -93,10 +95,10 @@ with tempfile.TemporaryDirectory() as temp_dir:
         assert not list(Path(temp_dir).glob("RECUPERACAO-*.json"))
     finally:
         (
-            main.PROJECTS_DIR,
-            main.make_client,
-            main.search_web,
-            main.request_json,
+            storage.PROJECTS_DIR,
+            generation.make_client,
+            generation.search_web,
+            generation.request_json,
         ) = original
 
 print("SINGLE_SLIDE_OBJECT_NORMALIZATION_OK", calls)

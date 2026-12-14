@@ -2,10 +2,12 @@ import json
 import tempfile
 from pathlib import Path
 import main
+import generation
+import storage
 
 with tempfile.TemporaryDirectory() as temp_dir:
     root = Path(temp_dir)
-    main.PROJECTS_DIR = root
+    storage.PROJECTS_DIR = root
     plan = {
         "title": "Projeto de teste",
         "theme": "Midnight",

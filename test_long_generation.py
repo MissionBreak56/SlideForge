@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import main
+import generation
+import storage
 
 # Empty provider content must never be treated as an empty successful object.
 empty_response = SimpleNamespace(choices=[
@@ -19,20 +21,20 @@ empty_client = SimpleNamespace(
     )
 )
 try:
-    main.request_json(empty_client, "mock", [])
+    generation.request_json(empty_client, "mock", [])
 except ValueError as exc:
     assert "conteúdo vazio" in str(exc), str(exc)
 else:
     raise AssertionError("request_json aceitou uma resposta vazia.")
 
 with tempfile.TemporaryDirectory() as temp_dir:
-    main.PROJECTS_DIR = Path(temp_dir)
-    main.make_client = lambda settings, progress=None: (object(), "mock")
+    storage.PROJECTS_DIR = Path(temp_dir)
+    generation.make_client = lambda settings, progress=None: (object(), "mock")
 
     def failing_search(query, max_results=8, progress=None):
         raise RuntimeError("provedor de pesquisa temporariamente indisponível")
 
-    main.search_web = failing_search
+    generation.search_web = failing_search
     calls = {"outline": 0, "outline_retries": 0, "content": 0}
     outline_catalog = []
     invalid_outline_used = False
@@ -99,7 +101,7 @@ with tempfile.TemporaryDirectory() as temp_dir:
         }
         return result
 
-    main.request_json = fake_request
+    generation.request_json = fake_request
     plan = main.generate_plan(
         {}, "Tema de teste", "Público geral", 24, "Midnight", "",
         use_web=True, depth="Detalhado",

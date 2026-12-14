@@ -3,6 +3,8 @@ import tempfile
 from pathlib import Path
 
 import main
+import generation
+import storage
 
 
 catalog = []
@@ -64,28 +66,28 @@ def fake_request(client, model, messages, max_tokens=1800, temperature=0.35):
 
 with tempfile.TemporaryDirectory() as temp_dir:
     original = (
-        main.PROJECTS_DIR, main.make_client, main.search_web, main.request_json
+        storage.PROJECTS_DIR, generation.make_client, generation.search_web, generation.request_json
     )
     try:
-        main.PROJECTS_DIR = Path(temp_dir)
-        main.make_client = lambda settings, progress=None: (object(), "mock")
-        main.search_web = lambda query, max_results=8, progress=None: []
-        main.request_json = fake_request
+        storage.PROJECTS_DIR = Path(temp_dir)
+        generation.make_client = lambda settings, progress=None: (object(), "mock")
+        generation.search_web = lambda query, max_results=8, progress=None: []
+        generation.request_json = fake_request
         plan = main.generate_plan(
             {}, "Tema teste", "Público geral", 8, "Midnight", "",
             use_web=False, depth="Detalhado",
             presentation_type="Aula / conteúdo didático",
         )
         titles = [slide["title"] for slide in plan["slides"]]
-        normalized = [main._normalize_text(title) for title in titles]
+        normalized = [generation._normalize_text(title) for title in titles]
         assert len(titles) == 8, titles
         assert len(set(normalized)) == 8, titles
         assert "Slide 7 corrigido" in titles, titles
         assert len(recovery_calls) == 1, len(recovery_calls)
     finally:
         (
-            main.PROJECTS_DIR, main.make_client,
-            main.search_web, main.request_json
+            storage.PROJECTS_DIR, generation.make_client,
+            generation.search_web, generation.request_json
         ) = original
 
 

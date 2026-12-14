@@ -1,37 +1,45 @@
 # SlideForge
 
-Aplicativo Windows para criar apresentações PowerPoint editáveis com IA local integrada, pesquisa na web e edição dos slides.
+Aplicativo Windows para criar apresentações PowerPoint editáveis com IA local integrada e pesquisa na web.
 
 ## Recursos
 - Geração estruturada de 3 a 24 slides de conteúdo, com notas do apresentador.
+- Dez temas visuais para PowerPoint.
 - Três níveis de profundidade: Equilibrado, Detalhado e Aprofundado.
 - Pesquisa na internet com links de referência.
 - Editor de apresentações, biblioteca local e exportação PPTX.
 - Interface clara/escura, com interruptor em Configurações.
 - Inferência local por CPU ou GPU Vulkan via llama.cpp.
+- Minimização para a bandeja do Windows.
 
-## Requisitos
+## Inicialização otimizada
+A distribuição é compilada em modo **onedir**. O executável abre diretamente, sem extrair todo o pacote a cada inicialização, como acontece no modo onefile.
+
+O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
+
+Abra com `ABRIR_SLIDEFORGE.bat` ou execute `dist\SlideForge\SlideForge.exe`. Mantenha toda a pasta `dist\SlideForge`; o EXE depende dos arquivos ao lado dele.
+
+## Requisitos de desenvolvimento
 - Windows 10/11 x64.
 - Python 3.11.
 - Runtime llama.cpp para Windows, com suporte Vulkan para aceleração GPU.
-- Modelo Qwen2.5-7B-Instruct GGUF Q4_K_M. O aplicativo baixa o modelo automaticamente para `%LOCALAPPDATA%\SlideForge\models`.
+- Modelo Qwen2.5-7B-Instruct GGUF Q4_K_M. O aplicativo baixa o modelo para `%LOCALAPPDATA%\SlideForge\models`.
 
 ## Desenvolvimento
 1. Crie um ambiente virtual: `py -3.11 -m venv .venv`.
 2. Ative: `.venv\Scripts\activate`.
 3. Instale: `pip install -r requirements.txt`.
-4. Disponibilize o runtime em `runtime\llama\`, incluindo `llama-server.exe` e suas DLLs.
+4. Coloque o runtime em `runtime\llama\`, incluindo `llama-server.exe` e suas DLLs.
 5. Execute: `python main.py`.
 
-Para compilar o executável, execute `BUILD_EXE.bat`.
-
-## Runtime e binários
-O runtime llama.cpp e os artefatos compilados não são versionados neste repositório. Coloque a distribuição Windows do llama.cpp em `runtime\llama\`. Para usar GPU, a distribuição precisa incluir o backend Vulkan. O modelo GGUF é baixado na primeira inicialização e não deve ser incluído no Git.
+Para gerar a distribuição otimizada, execute `BUILD_EXE.bat`.
 
 ## Testes
+- `python test_startup.py`: confirma inicialização sem varredura Vulkan e imports pesados adiados.
 - `python test_long_generation.py`: valida o fluxo de geração de 24 slides com respostas simuladas.
-- `python test_search_provider.py` e `python test_websearch.py`: testes dos provedores de pesquisa.
+- `python test_search_provider.py` e `python test_websearch.py`: verificam pesquisa web.
+- `python test_tray_status.py`: verifica indicador, temas e bandeja.
 - Os testes simulados não substituem uma geração completa com o modelo real.
 
-## Segurança e limitações
-A detecção Vulkan não garante estabilidade nem memória suficiente. A aceleração GPU é experimental; em caso de travamento, selecione CPU. A validação automática verifica estrutura e extensão do conteúdo, mas não comprova a veracidade das afirmações. Confira dados importantes nas fontes originais.
+## Runtime e dados
+O runtime llama.cpp e os binários compilados não são versionados. O modelo GGUF e os projetos dos usuários ficam em `%LOCALAPPDATA%\SlideForge` e não devem ser removidos durante a limpeza desta pasta.

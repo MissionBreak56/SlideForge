@@ -75,9 +75,23 @@ THEMES = {
     },
 }
 DEPTH_RULES = {
-    "Equilibrado": {"bullets": 3, "min": 14, "max": 30, "target": "16 a 25 palavras", "notes": "2 a 4 frases"},
-    "Detalhado": {"bullets": 4, "min": 21, "max": 43, "target": "24 a 36 palavras", "notes": "4 a 6 frases"},
-    "Aprofundado": {"bullets": 4, "min": 27, "max": 52, "target": "30 a 45 palavras", "notes": "5 a 8 frases"},
+    # Calibrated for the integrated 7B model: concise, readable slide text is
+    # paired with progressively richer presenter notes at higher depths.
+    "Equilibrado": {
+        "bullets": 3, "min": 3, "max": 26, "target": "8 a 16 palavras",
+        "notes": "pelo menos 8 palavras em 1 frase completa",
+        "notes_min_words": 8, "notes_min_sentences": 1,
+    },
+    "Detalhado": {
+        "bullets": 4, "min": 4, "max": 36, "target": "10 a 20 palavras",
+        "notes": "pelo menos 18 palavras em 2 frases completas",
+        "notes_min_words": 18, "notes_min_sentences": 2,
+    },
+    "Aprofundado": {
+        "bullets": 4, "min": 5, "max": 44, "target": "12 a 24 palavras",
+        "notes": "pelo menos 30 palavras em 3 frases completas",
+        "notes_min_words": 30, "notes_min_sentences": 3,
+    },
 }
 
 def qcolor(value):
@@ -161,14 +175,54 @@ def request_json(client, model, messages, max_tokens=1800, temperature=0.35):
         model=model, temperature=temperature, max_tokens=max_tokens,
         response_format={"type": "json_object"}, messages=messages
     )
-    raw = response.choices[0].message.content or "{}"
+    choice = response.choices[0]
+    message = choice.message
+    content = message.content
+    if isinstance(content, list):
+        raw = "".join(
+            str(getattr(part, "text", "") or "")
+            for part in content
+            if getattr(part, "type", "text") == "text"
+        ).strip()
+    else:
+        raw = str(content or "").strip()
+
+    finish_reason = getattr(choice, "finish_reason", None)
+    if not raw:
+        refusal = str(getattr(message, "refusal", "") or "").strip()
+        detail = f" Motivo: {refusal[:160]}." if refusal else ""
+        raise ValueError(
+            f"A IA retornou conteúdo vazio (finalização: {finish_reason or 'não informada'}).{detail}"
+        )
+
+    # Accept plain JSON and JSON embedded in a short Markdown wrapper, but
+    # never turn an empty response into an apparently valid empty object.
+    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw, flags=re.I)
+    decoder = json.JSONDecoder()
     try:
-        return json.loads(raw)
-    except Exception as exc:
-        match = re.search(r"\{.*\}", raw, flags=re.S)
-        if match:
-            return json.loads(match.group(0))
-        raise ValueError("A IA não retornou um JSON válido.") from exc
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        data = None
+        for index, char in enumerate(cleaned):
+            if char != "{":
+                continue
+            try:
+                candidate, _ = decoder.raw_decode(cleaned[index:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(candidate, dict):
+                data = candidate
+                break
+        if data is None:
+            preview = re.sub(r"\s+", " ", raw[:180])
+            raise ValueError(
+                f"A IA não retornou um JSON completo. Finalização: {finish_reason or 'não informada'}. "
+                f"Início da resposta: {preview!r}"
+            ) from exc
+
+    if not isinstance(data, dict):
+        raise ValueError("A IA retornou JSON, mas o conteúdo principal não é um objeto.")
+    return data
 
 def source_context_text(sources):
     if not sources:
@@ -182,181 +236,623 @@ def source_context_text(sources):
         )
     return "\n\n".join(blocks)[:10500]
 
+def _normalize_text(value):
+    return re.sub(r"\W+", " ", str(value or "").casefold()).strip()
+
+
 def validate_outline(data, count):
     errors = []
-    slides = data.get("slides", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict):
+        return ["A resposta do roteiro não é um objeto JSON."]
+    slides = data.get("slides")
+    if not isinstance(slides, list):
+        return ["A chave 'slides' precisa conter uma lista."]
     if len(slides) != count:
         errors.append(f"A estrutura precisa conter exatamente {count} slides.")
-    titles = []
+    titles = set()
+    focuses = set()
     for i, item in enumerate(slides, 1):
-        if not isinstance(item, dict) or not str(item.get("title", "")).strip():
-            errors.append(f"Slide {i}: título ausente.")
-            continue
-        key = re.sub(r"\W+", " ", str(item["title"]).lower()).strip()
-        if key in titles:
-            errors.append(f"Slide {i}: título repetido.")
-        titles.append(key)
-        if not str(item.get("focus", "")).strip():
-            errors.append(f"Slide {i}: foco de conteúdo ausente.")
-    return errors
-
-def validate_slide_batch(data, expected, depth):
-    rule = DEPTH_RULES[depth]
-    errors = []
-    slides = data.get("slides", []) if isinstance(data, dict) else []
-    if len(slides) != len(expected):
-        errors.append(f"O bloco precisa conter {len(expected)} slides.")
-    for i, slide in enumerate(slides, 1):
-        if not isinstance(slide, dict):
+        if not isinstance(item, dict):
             errors.append(f"Slide {i}: estrutura inválida.")
             continue
+        title = str(item.get("title", "")).strip()
+        focus = str(item.get("focus", "")).strip()
+        if not title:
+            errors.append(f"Slide {i}: título ausente.")
+        else:
+            key = _normalize_text(title)
+            if key in titles:
+                errors.append(f"Slide {i}: título repetido.")
+            titles.add(key)
+        if not focus:
+            errors.append(f"Slide {i}: foco de conteúdo ausente.")
+        else:
+            key = _normalize_text(focus)
+            if key in focuses:
+                errors.append(f"Slide {i}: foco repetido.")
+            focuses.add(key)
+        layout = str(item.get("layout", "standard")).strip().lower()
+        if layout not in {"standard", "cards", "comparison", "process"}:
+            errors.append(f"Slide {i}: layout inválido.")
+    return errors
+
+
+def validate_slide_batch(data, expected, depth):
+    rule = DEPTH_RULES.get(depth, DEPTH_RULES["Detalhado"])
+    errors = []
+    if not isinstance(data, dict):
+        return ["A resposta do conteúdo não é um objeto JSON."]
+    slides = data.get("slides")
+    if not isinstance(slides, list):
+        return ["A chave 'slides' precisa conter uma lista."]
+    if len(slides) != len(expected):
+        return [
+            f"A chamada solicitava {len(expected)} slide(s), mas a IA devolveu {len(slides)}. "
+            "A lista slides deve conter exatamente a quantidade solicitada."
+        ]
+    for i, slide in enumerate(slides, 1):
+        if not isinstance(slide, dict):
+            errors.append(
+                f"Slide {i}: estrutura inválida (tipo {type(slide).__name__})."
+            )
+            continue
+        expected_item = expected[i - 1] if i <= len(expected) else {}
+        title = str(slide.get("title", "")).strip()
+        if not title:
+            errors.append(f"Slide {i}: título ausente.")
+        elif expected_item.get("title") and _normalize_text(title) != _normalize_text(expected_item["title"]):
+            errors.append(f"Slide {i}: o título deve corresponder ao roteiro: {expected_item['title']}.")
         bullets = slide.get("bullets", [])
         if not isinstance(bullets, list) or len(bullets) != rule["bullets"]:
-            errors.append(f"Slide {i}: precisa conter {rule['bullets']} tópicos.")
+            errors.append(f"Slide {i}: precisa conter exatamente {rule['bullets']} tópicos.")
             continue
+        normalized_bullets = set()
         for j, bullet in enumerate(bullets, 1):
+            if not isinstance(bullet, str) or not bullet.strip():
+                errors.append(f"Slide {i}, tópico {j}: conteúdo vazio ou inválido.")
+                continue
+            key = _normalize_text(bullet)
+            if key in normalized_bullets:
+                errors.append(f"Slide {i}, tópico {j}: conteúdo repetido.")
+            normalized_bullets.add(key)
             size = word_count(bullet)
             if size < rule["min"]:
                 errors.append(f"Slide {i}, tópico {j}: curto ({size} palavras; mínimo {rule['min']}).")
             if size > rule["max"] + 12:
                 errors.append(f"Slide {i}, tópico {j}: excessivamente longo ({size} palavras).")
-            if not str(bullet).strip().endswith((".", "!", "?", "”", '"', "]")):
-                errors.append(f"Slide {i}, tópico {j}: frase incompleta.")
+            # Slide copy can be concise; normalize final punctuation rather than
+            # rejecting an otherwise valid idea for a missing terminal period.
+            if not bullet.strip().endswith((".", "!", "?", "”", '"', "]")):
+                slide["bullets"][j - 1] = bullet.strip().rstrip(",;:") + "."
         notes = str(slide.get("notes", "")).strip()
-        if word_count(notes) < (20 if depth == "Equilibrado" else 38 if depth == "Detalhado" else 52):
-            errors.append(f"Slide {i}: notas do apresentador insuficientes.")
-        if sentence_count(notes) < (2 if depth == "Equilibrado" else 3):
-            errors.append(f"Slide {i}: notas precisam explicar o contexto em frases completas.")
-        if not str(slide.get("title", "")).strip():
-            errors.append(f"Slide {i}: título ausente.")
+        minimum_notes = rule["notes_min_words"]
+        minimum_sentences = rule["notes_min_sentences"]
+        if word_count(notes) < minimum_notes:
+            errors.append(
+                f"Slide {i}: notas curtas ({word_count(notes)} palavras; mínimo {minimum_notes})."
+            )
+        if sentence_count(notes) < minimum_sentences:
+            errors.append(
+                f"Slide {i}: notas precisam conter pelo menos {minimum_sentences} frases completas."
+            )
+        layout = str(slide.get("layout", "standard")).strip().lower()
+        if layout not in {"standard", "cards", "comparison", "process"}:
+            errors.append(f"Slide {i}: layout inválido.")
     return errors
+
+
+def validate_citations(slides, source_count):
+    errors = []
+    for index, slide in enumerate(slides, 1):
+        text = " ".join(
+            [str(value) for value in slide.get("bullets", [])]
+            + [str(slide.get("notes", ""))]
+        )
+        for source_id in re.findall(r"\[(\d{1,2})\]", text):
+            if int(source_id) < 1 or int(source_id) > source_count:
+                errors.append(
+                    f"Slide {index}: referência [{source_id}] não existe na lista de fontes."
+                )
+    return errors
+
+def _recover_outline_chunk(client, model, outline_system, topic, audience,
+                          presentation_type, count, start, end, already_planned,
+                          progress=None):
+    """Recover a failed multi-slide outline block using focused one-slide requests."""
+    recovered = []
+
+    for zero_index in range(start, end):
+        position = zero_index + 1
+        used = list(already_planned) + recovered
+        used_titles = {
+            _normalize_text(item.get("title", ""))
+            for item in used if isinstance(item, dict)
+        }
+        used_focuses = {
+            _normalize_text(item.get("focus", ""))
+            for item in used if isinstance(item, dict)
+        }
+        sequence_context = [
+            {
+                "title": item.get("title", ""),
+                "focus": item.get("focus", ""),
+            }
+            for item in used[-6:]
+        ]
+        prompt = (
+            "RECUPERAÇÃO INDIVIDUAL DO ROTEIRO.\n"
+            f"Tema: {topic}\nPúblico: {audience}\nTipo: {presentation_type}\n"
+            f"Posição obrigatória: slide {position} de {count}.\n"
+            "Continue a sequência didática sem repetir os títulos ou focos já usados. "
+            "Não antecipe a conclusão, exceto quando este for o último slide.\n"
+            "Slides anteriores já planejados (contexto, não copie):\n"
+            + json.dumps(sequence_context, ensure_ascii=False)
+            + "\nCrie somente UM slide de conteúdo, com título específico, seção, foco exclusivo "
+            "e layout válido. O foco deve explicar o que este slide acrescenta ao tema.\n"
+            "Retorne somente JSON válido neste formato: "
+            "{\"slides\":[{\"title\":\"...\",\"section\":\"...\","
+            "\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
+            "A lista slides deve conter exatamente um objeto. Não retorne lista vazia, "
+            "comentários, markdown, texto extra, fontes ou citações."
+        )
+
+        last_error = ""
+        for attempt in range(2):
+            if progress:
+                progress(
+                    f"Recuperando roteiro: slide {position}/{count} "
+                    f"(tentativa {attempt + 1}/2)..."
+                )
+            attempt_prompt = prompt
+            if attempt:
+                attempt_prompt += (
+                    "\nA resposta anterior não passou na validação. Refaça do zero. "
+                    "Retorne exatamente um slide, com título e foco inéditos, e todos os campos obrigatórios."
+                )
+            try:
+                data = request_json(
+                    client, model,
+                    [
+                        {"role": "system", "content": outline_system},
+                        {"role": "user", "content": attempt_prompt},
+                    ],
+                    max_tokens=550,
+                    temperature=0.22,
+                )
+                issues = validate_outline(data, 1)
+                items = data.get("slides", []) if isinstance(data, dict) else []
+                if len(items) == 1 and isinstance(items[0], dict):
+                    item = items[0]
+                    if not str(item.get("section", "")).strip():
+                        issues.append("seção ausente")
+                    if _normalize_text(item.get("title", "")) in used_titles:
+                        issues.append("título repetido em relação aos slides anteriores")
+                    if _normalize_text(item.get("focus", "")) in used_focuses:
+                        issues.append("foco repetido em relação aos slides anteriores")
+                if not issues:
+                    recovered.append(items[0])
+                    break
+                last_error = "; ".join(issues[:4])
+            except Exception as exc:
+                last_error = str(exc).replace("\n", " ")[:220]
+
+            if attempt == 1:
+                raise ValueError(
+                    f"Não foi possível recuperar o slide {position}/{count}: "
+                    f"{last_error or 'resposta inválida'}"
+                )
+
+    return recovered
+
 
 def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                   depth="Detalhado", presentation_type="Aula / conteúdo didático", progress=None):
     topic = str(topic).strip()
     if not topic:
         raise ValueError("Informe o tema da apresentação.")
+    try:
+        count = int(count)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("A quantidade de slides precisa ser um número inteiro.") from exc
+    if not 3 <= count <= 24:
+        raise ValueError("A quantidade de slides deve ficar entre 3 e 24.")
     depth = depth if depth in DEPTH_RULES else "Detalhado"
+    theme = theme if theme in THEMES else "Midnight"
     rule = DEPTH_RULES[depth]
     client, model = make_client(settings, progress)
     sources = []
+    research_status = "disabled"
     if use_web:
-        query = (topic + " " + (extra or ""))[:260]
-        sources = search_web(query, max_results=8, progress=progress)
+        # Keep research optional: a blocked provider, timeout or empty result must
+        # never cancel an otherwise valid local presentation.
+        research_status = "unavailable"
+        query = topic
+        if extra and len(str(extra).strip()) <= 140:
+            query = (topic + " " + str(extra).strip())[:260]
+        try:
+            sources = search_web(query, max_results=8, progress=progress) or []
+        except Exception as exc:
+            sources = []
+            if progress:
+                progress(
+                    "Pesquisa web falhou (" + type(exc).__name__ +
+                    "); continuando com o conhecimento do modelo, sem fontes externas."
+                )
+        if sources:
+            research_status = "available"
+        elif progress:
+            progress(
+                "Nenhuma fonte externa disponível. A geração continuará sem citações web."
+            )
     source_context = source_context_text(sources)
 
     if progress:
         progress("Planejando a sequência didática e a ordem dos slides...")
     outline_system = (
-        "Você é um editor-chefe de apresentações. Retorne somente JSON válido com "
+        "Você é um editor-chefe de apresentações. Retorne somente JSON válido no formato "
         "{\"title\":\"...\",\"subtitle\":\"...\",\"slides\":[{\"title\":\"...\","
         "\"section\":\"...\",\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
         "Crie uma narrativa progressiva, sem repetição, com introdução, desenvolvimento e síntese. "
         "Cada slide deve acrescentar conhecimento específico. Não coloque fontes nem tópicos nesta etapa."
     )
-    outline_prompt = (
+    presentation_guidance = {
+        "Aula / conteúdo didático": (
+            "Estruture como uma aula: ative conhecimentos prévios, apresente conceitos em ordem crescente, "
+            "inclua exemplos concretos e encerre com síntese e aplicação."
+        ),
+        "Relatório": (
+            "Estruture como relatório: contexto e objetivo, método ou critérios, evidências, análise, "
+            "limitações e conclusões apoiadas no material disponível."
+        ),
+        "Apresentação executiva": (
+            "Priorize decisão e impacto: contexto, problema, evidências, alternativas, riscos, "
+            "recomendação fundamentada e próximos passos."
+        ),
+        "Resumo de estudo": (
+            "Organize para revisão: conceitos-chave, relações entre conceitos, exemplos, distinções, "
+            "erros comuns e síntese para memorização."
+        ),
+        "Linha do tempo": (
+            "Use sequência cronológica rigorosa. Em cada etapa, explique o que mudou, por que mudou "
+            "e quais consequências levaram ao evento seguinte."
+        ),
+        "Seminário acadêmico": (
+            "Apresente problema ou pergunta de pesquisa, conceitos e contexto, argumentos, evidências, "
+            "perspectivas divergentes, limitações e conclusão."
+        ),
+    }.get(presentation_type, "Mantenha uma narrativa coerente e adequada ao público.")
+    outline_base_prompt = (
         f"Tema: {topic}\nPúblico: {audience}\nTipo: {presentation_type}\n"
-        f"Quantidade exata: {count} slides de conteúdo.\nProfundidade: {depth}.\n"
+        f"Orientação específica do formato: {presentation_guidance}\n"
+        f"Quantidade total obrigatória: {count} slides de conteúdo.\nProfundidade: {depth}.\n"
         f"Orientações: {extra or 'Nenhuma'}\n"
-        "Crie um roteiro detalhado com títulos e foco exclusivo de cada slide. "
+        "Planeje uma narrativa completa, com introdução, desenvolvimento e síntese. "
         "Em temas históricos, organize cronologia, contexto, atores, mudanças e consequências, "
         "sem inverter datas ou atribuir causalidade incorreta. Inclua temas frequentemente omitidos "
         "quando forem relevantes. Não repita o mesmo acontecimento em slides diferentes.\n"
-        "Fontes disponíveis:\n" + source_context[:5200]
     )
-    outline = None
-    last_outline_errors = []
-    for attempt in range(2):
-        messages = [{"role": "system", "content": outline_system},
-                    {"role": "user", "content": outline_prompt}]
-        if attempt:
-            messages.append({"role": "assistant", "content": json.dumps(outline, ensure_ascii=False)})
-            messages.append({"role": "user", "content":
-                "Corrija o roteiro completo. Erros: " + " ".join(last_outline_errors) +
-                f" Entregue exatamente {count} slides com foco específico e sem repetição."})
-        outline_tokens = min(3200, max(2200, count * 115))
-        outline = request_json(client, model, messages, max_tokens=outline_tokens, temperature=0.3)
-        last_outline_errors = validate_outline(outline, count)
-        if not last_outline_errors:
-            break
+
+    # Smaller independent requests reduce empty or truncated outlines on local 7B models.
+    outline_chunk_size = 4 if count > 4 else count
+    outline_total_chunks = math.ceil(count / outline_chunk_size)
+    outline_slides = []
+    outline_title = topic
+    outline_subtitle = ""
+
+    for chunk_index, start in enumerate(range(0, count, outline_chunk_size), 1):
+        end = min(count, start + outline_chunk_size)
+        expected_chunk_count = end - start
+        chunk_prompt = (
+            outline_base_prompt
+            + f"\nBLOCO {chunk_index}/{outline_total_chunks}. "
+            + f"Crie somente os slides de conteúdo nas posições {start + 1} a {end} "
+            + f"de um total de {count}. Retorne exatamente {expected_chunk_count} objetos em 'slides'.\n"
+        )
+        if outline_slides:
+            already_planned = [
+                {"title": item.get("title", ""), "focus": item.get("focus", "")}
+                for item in outline_slides
+            ]
+            chunk_prompt += (
+                "Slides já planejados. Continue a sequência e NÃO repita títulos, eventos ou focos:\n"
+                + json.dumps(already_planned, ensure_ascii=False) + "\n"
+            )
+        chunk_prompt += (
+            "Cada objeto deve ter título específico, seção, foco exclusivo e layout válido. "
+            "Não resuma vários slides em um único objeto, não pule posições e não gere slides extras. "
+            "Mantenha progressão lógica entre os blocos. "
+            "Use somente os trechos de fontes abaixo; não invente referências.\n"
+            "Fontes disponíveis:\n" + source_context[:3000 if chunk_index == 1 else 1800]
+        )
+
+        chunk_outline = None
+        chunk_errors = []
+        last_failure = ""
+        for attempt in range(3):
+            attempt_prompt = chunk_prompt
+            if attempt:
+                attempt_prompt += (
+                    "\nA resposta anterior não foi válida ou veio incompleta. Ignore-a e gere novamente "
+                    "o bloco inteiro do zero. Retorne um objeto JSON com a chave 'slides' contendo "
+                    f"EXATAMENTE {expected_chunk_count} slides completos, nas posições {start + 1} a {end}. "
+                    "Não retorne lista vazia, comentários, markdown nem texto fora do JSON."
+                )
+            if progress:
+                progress(
+                    f"Planejando roteiro: bloco {chunk_index}/{outline_total_chunks} "
+                    f"(slides {start + 1}-{end}, tentativa {attempt + 1}/3)..."
+                )
+
+            # Start each retry from a clean conversation. Reusing a broken assistant
+            # response was causing the local model to echo the failure instead of fixing it.
+            messages = [
+                {"role": "system", "content": outline_system},
+                {"role": "user", "content": attempt_prompt},
+            ]
+            chunk_tokens = min(1600, max(1100, expected_chunk_count * 250 + 300))
+            try:
+                chunk_outline = request_json(
+                    client, model, messages,
+                    max_tokens=chunk_tokens,
+                    temperature=0.2 if attempt else 0.3,
+                )
+                chunk_errors = validate_outline(
+                    {"slides": chunk_outline.get("slides", []) if isinstance(chunk_outline, dict) else []},
+                    expected_chunk_count,
+                )
+                if not chunk_errors:
+                    break
+                last_failure = "; ".join(chunk_errors[:4]) or "O roteiro retornou uma estrutura incompleta."
+            except Exception as exc:
+                chunk_outline = {}
+                last_failure = str(exc).replace("\n", " ")[:220]
+                chunk_errors = [last_failure]
+
+        if chunk_errors:
+            returned_count = (
+                len(chunk_outline.get("slides", []))
+                if isinstance(chunk_outline, dict) and isinstance(chunk_outline.get("slides"), list)
+                else 0
+            )
+            original_failure = last_failure or "; ".join(chunk_errors[:4]) or "estrutura incompleta"
+            try:
+                recovered_slides = _recover_outline_chunk(
+                    client, model, outline_system, topic, audience,
+                    presentation_type, count, start, end, outline_slides, progress
+                )
+                chunk_outline = {"slides": recovered_slides}
+                chunk_errors = []
+                if progress:
+                    progress(
+                        f"Roteiro recuperado: bloco {chunk_index}/{outline_total_chunks} "
+                        "reconstruído slide por slide."
+                    )
+            except Exception as recovery_exc:
+                raise ValueError(
+                    f"A IA não conseguiu completar o bloco {chunk_index}/{outline_total_chunks}: "
+                    f"foram retornados {returned_count} de {expected_chunk_count} slides após 3 tentativas. "
+                    f"Falha original: {original_failure}. "
+                    f"Falha na recuperação individual: {recovery_exc}"
+                ) from recovery_exc
+
+        if chunk_index == 1 and isinstance(chunk_outline, dict):
+            outline_title = str(chunk_outline.get("title") or topic).strip()[:120]
+            outline_subtitle = str(chunk_outline.get("subtitle") or "").strip()[:220]
+        outline_slides.extend(chunk_outline["slides"])
+
+    outline = {
+        "title": outline_title,
+        "subtitle": outline_subtitle,
+        "slides": outline_slides,
+    }
+    last_outline_errors = validate_outline(outline, count)
     if last_outline_errors:
-        raise ValueError("A IA não conseguiu montar o roteiro:\n- " + "\n- ".join(last_outline_errors))
+        raise ValueError(
+            "A IA montou blocos com títulos ou focos repetidos:\n- "
+            + "\n- ".join(last_outline_errors)
+        )
 
     plan = {
         "title": str(outline.get("title", topic)).strip()[:120],
         "subtitle": str(outline.get("subtitle", "")).strip()[:220],
         "topic": topic, "audience": audience, "theme": theme,
         "depth": depth, "presentation_type": presentation_type,
-        "sources": sources, "slides": []
+        "sources": sources, "research_status": research_status, "slides": []
     }
+    checkpoint_path = PROJECTS_DIR / (
+        "RECUPERACAO-" + clean_name(topic) + "-" +
+        datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".json"
+    )
     outline_slides = outline["slides"]
-    batch_size = 1 if count >= 18 else 2
+    outline_context = [
+        {"title": item.get("title", ""), "focus": item.get("focus", "")}
+        for item in outline_slides
+    ]
+    # A single slide per call improves adherence to depth and exact structure
+    # on the integrated 7B model, at the cost of a few more short requests.
+    batch_size = 1
     for start in range(0, len(outline_slides), batch_size):
         batch_outline = outline_slides[start:start + batch_size]
         batch_number = start // batch_size + 1
         total_batches = math.ceil(len(outline_slides) / batch_size)
         if progress:
             progress(f"Desenvolvendo conteúdo: bloco {batch_number}/{total_batches}...")
-        system = (
-            "Você é um professor e pesquisador que escreve apresentações aprofundadas. "
-            "Retorne somente JSON válido no formato {\"slides\":[{\"title\":\"...\","
-            "\"section\":\"...\",\"bullets\":[\"...\"],\"layout\":\"standard|cards|comparison|process\","
-            "\"notes\":\"...\"}]}. Não escreva markdown."
-        )
         target_bullets = rule["bullets"]
+        system = (
+            "Você escreve conteúdo para apresentações em português do Brasil. "
+            "Responda apenas com um objeto JSON válido, sem markdown. "
+            "A chave slides deve conter exatamente um objeto. "
+            "Esse objeto tem title, section, bullets, layout e notes. "
+            f"bullets deve ser uma lista com exatamente {target_bullets} textos. "
+            "Cada texto explica uma ideia diferente. "
+            "Use linguagem clara, natural e concreta. Não invente fatos ou números."
+        )
         length_instruction = (
-            f"Cada slide deve conter exatamente {target_bullets} tópicos. "
-            f"Cada tópico deve ter {rule['target']} e apresentar uma explicação completa, "
-            "com contexto, mecanismo, exemplo ou consequência, conforme o assunto. "
-            "Evite rótulos, frases genéricas, repetições e listas telegráficas. "
-            f"As notas do apresentador devem conter {rule['notes']}, aprofundar o contexto, "
-            "explicar termos, fazer transições e sugerir exemplos para a fala."
+            f"Crie exatamente {target_bullets} tópicos diferentes. "
+            f"Cada tópico deve ter pelo menos {rule['min']} palavras e no máximo {rule['max']}. "
+            f"Como referência, tente {rule['target']} sem alongar artificialmente. "
+            "Cada tópico deve transmitir uma informação concreta; não use tópicos vazios ou repetidos. "
+            f"Nas notas do apresentador, escreva {rule['notes']}. "
+            "Explique o sentido dos tópicos, acrescente contexto útil e faça uma transição oral."
+        )
+        citation_instruction = (
+            "Quando uma fonte sustentar uma afirmação, adicione [n] ao final da frase. "
+            f"Use somente identificadores entre 1 e {len(sources)}."
+            if sources else
+            "Não adicione marcações de citação [n], pois nenhuma fonte externa foi validada. "
+            "Não invente referências; sinalize nas notas quando um dado precisar de verificação."
+        )
+        previous_title = (
+            outline_slides[start - 1].get("title", "")
+            if start > 0 else "Início da apresentação"
+        )
+        next_title = (
+            outline_slides[start + 1].get("title", "")
+            if start + 1 < len(outline_slides) else "Síntese e encerramento"
         )
         batch_prompt = (
-            f"Tema central: {topic}\nPúblico: {audience}\nTipo: {presentation_type}\n"
-            f"Profundidade: {depth}\nInstruções extras: {extra or 'Nenhuma'}\n\n"
-            "ROTEIRO COMPLETO (preserve a progressão e não repita os focos):\n"
-            + json.dumps(outline_slides, ensure_ascii=False) +
-            "\n\nSLIDES DESTE BLOCO:\n" + json.dumps(batch_outline, ensure_ascii=False) +
-            "\n\n" + length_instruction +
-            "\n\nRegras de precisão: não invente datas, personagens, números, leis ou estudos. "
-            "Em história, respeite cronologia e diferencie causas, acontecimentos e consequências. "
-            "Não simplifique conflitos complexos em uma única causa. Apresente perspectivas e limites "
-            "quando forem relevantes. Use somente fontes fornecidas e não diga que leu uma página "
-            "integralmente quando só há um resumo de busca. Quando uma fonte sustentar uma afirmação, "
-            "adicione [n] ao final da frase; use apenas identificadores existentes. "
-            "Se não houver fonte suficiente, não invente citação e sinalize lacunas nas notas.\n\n"
-            "FONTES E TRECHOS DISPONÍVEIS:\n" + source_context[:6200]
+            f"Tema: {topic}. Público: {audience}. Tipo: {presentation_type}.\n"
+            f"Formato: {presentation_guidance}\n"
+            f"Profundidade: {depth}. Instruções adicionais: {extra or 'Nenhuma'}.\n"
+            f"Contexto narrativo: o slide anterior foi '{previous_title}' e o próximo será '{next_title}'.\n"
+            f"Título obrigatório: {batch_outline[0].get('title', '')}.\n"
+            f"Foco central: {batch_outline[0].get('focus', '')}.\n"
+            f"Seção: {batch_outline[0].get('section', '')}.\n"
+            "Gere um slide que explique o foco de forma concreta e acrescente algo novo à apresentação. "
+            + length_instruction
+            + "\nRetorne exatamente este formato JSON, sem markdown: "
+            "{\"slides\":[{\"title\":\"título exato\",\"section\":\"seção\","
+            "\"bullets\":[\"tópicos conforme quantidade solicitada\"],\"layout\":\"standard\","
+            "\"notes\":\"notas do apresentador\"}]}. "
+            "A lista slides deve ter um único objeto e bullets deve conter exatamente a quantidade solicitada. "
+            "Não invente fatos, números, datas ou referências. "
+            + citation_instruction
+            + ("\nFontes disponíveis:\n" + source_context[:1800] if sources else "")
         )
         last_errors = []
         batch_data = None
+        content_tokens = 2300 if depth == "Aprofundado" else 1900
         for attempt in range(3):
-            messages = [{"role": "system", "content": system},
-                        {"role": "user", "content": batch_prompt}]
+            attempt_prompt = batch_prompt
             if attempt:
-                messages.append({"role": "assistant", "content": json.dumps(batch_data, ensure_ascii=False)})
-                messages.append({"role": "user", "content":
-                    "Reescreva o bloco inteiro e corrija TODOS os problemas. "
-                    "Não reduza a profundidade, não resuma e não remova explicações. "
-                    "Problemas detectados: " + " ".join(last_errors)})
-            batch_data = request_json(client, model, messages,
-                max_tokens=2800 if depth != "Aprofundado" else 3200,
-                temperature=0.28 if attempt else 0.38)
-            last_errors = validate_slide_batch(batch_data, batch_outline, depth)
-            if not last_errors:
-                break
+                draft_slides = (
+                    batch_data.get("slides")
+                    if isinstance(batch_data, dict) and isinstance(batch_data.get("slides"), list)
+                    else []
+                )
+                candidate = (
+                    draft_slides[0]
+                    if len(draft_slides) == 1 and isinstance(draft_slides[0], dict)
+                    else None
+                )
+                if candidate:
+                    expected_item = batch_outline[0]
+                    # Use a short, focused repair request for one slide. This avoids
+                    # making the 7B model repeat a long context when only length/notes
+                    # need correction, while keeping the original draft available.
+                    attempt_prompt = (
+                        f"Tema: {topic}\nPúblico: {audience}\nFormato: {presentation_type}\n"
+                        f"Profundidade: {depth}\nFoco: {expected_item.get('focus', '')}\n"
+                        f"Título obrigatório: {expected_item.get('title', '')}\n"
+                        f"Seção: {expected_item.get('section', '')}\n"
+                        "O rascunho abaixo contém ideias úteis, mas falhou na validação. "
+                        "Reescreva o slide completo em português claro, preservando os fatos e as ideias "
+                        "válidas, sem copiar frases curtas literalmente.\n"
+                        "RASCUNHO:\n"
+                        + json.dumps(candidate, ensure_ascii=False)
+                        + "\n\nFORMATO OBRIGATÓRIO: devolva somente um objeto JSON com a chave slides, "
+                        "contendo exatamente um objeto slide com title, section, bullets, layout e notes. "
+                        f"Preserve exatamente o título {expected_item.get('title', '')!r}. "
+                        f"O campo bullets deve ter exatamente {rule['bullets']} frases completas. "
+                        f"Cada frase precisa ter no mínimo {rule['min']} e no máximo {rule['max']} palavras "
+                        f"(meta: {rule['target']}). Não use rótulos, fragmentos ou frases telegráficas. "
+                        f"As notas devem ter {rule['notes']}, explicar contexto e desenvolver um exemplo. "
+                        "Não repita apenas os tópicos do slide. "
+                        + citation_instruction
+                        + "\nFontes disponíveis:\n" + source_context[:1800]
+                    )
+                else:
+                    attempt_prompt = (
+                        f"Tema: {topic}\nPúblico: {audience}\nFormato: {presentation_type}\n"
+                        f"Título obrigatório: {batch_outline[0].get('title', '')}\n"
+                        f"Foco: {batch_outline[0].get('focus', '')}\n"
+                        "A resposta anterior não tinha estrutura válida. Gere exatamente UM slide do zero. "
+                        "A lista slides deve ter um único objeto; não gere um objeto por tópico. "
+                        f"Esse slide único deve conter exatamente {rule['bullets']} tópicos completos, cada um com "
+                        f"no mínimo {rule['min']} e no máximo {rule['max']} palavras, e notas com {rule['notes']}. "
+                        + citation_instruction
+                    )
+                if progress:
+                    progress(
+                        f"Reparando slide {batch_number}/{total_batches}: " + "; ".join(last_errors[:3])
+                    )
             if progress:
-                progress(f"Revisando profundidade e completude do bloco {batch_number} ({attempt + 1}/3)...")
+                progress(
+                    f"Desenvolvendo bloco {batch_number}/{total_batches} "
+                    f"(tentativa {attempt + 1}/3)..."
+                )
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": attempt_prompt},
+            ]
+            try:
+                batch_data = request_json(
+                    client, model, messages,
+                    max_tokens=content_tokens,
+                    temperature=0.22 if attempt else 0.32,
+                )
+                last_errors = validate_slide_batch(batch_data, batch_outline, depth)
+                if not last_errors:
+                    last_errors = validate_citations(batch_data["slides"], len(sources))
+                if not last_errors:
+                    break
+                last_failure = "A resposta não passou na validação de conteúdo."
+                if progress and attempt < 2:
+                    progress(
+                        f"Revisão do bloco {batch_number}: " + "; ".join(last_errors[:4])
+                    )
+            except Exception as exc:
+                batch_data = {}
+                last_failure = str(exc).replace("\n", " ")[:220]
+                last_errors = [last_failure]
         if last_errors:
-            raise ValueError(
-                f"A IA não atingiu a profundidade mínima no bloco {batch_number}:\n- "
-                + "\n- ".join(last_errors[:10])
+            checkpoint = ""
+            if plan["slides"]:
+                plan["generation_status"] = "interrupted"
+                plan["generation_error"] = (
+                    f"Falha no bloco {batch_number}/{total_batches}: " + " ".join(last_errors[:5])
+                )
+                try:
+                    checkpoint = str(save_project(plan, checkpoint_path))
+                except Exception as save_exc:
+                    checkpoint = ""
+                    last_errors.append("Falha ao salvar recuperação: " + str(save_exc)[:120])
+            message = (
+                f"A IA não conseguiu concluir o bloco {batch_number}/{total_batches} após 3 tentativas: "
+                + "; ".join(last_errors[:8])
             )
+            if checkpoint:
+                message += "\n\nOs slides concluídos foram preservados em:\n" + checkpoint
+            raise ValueError(message)
         for slide, outline_item in zip(batch_data["slides"], batch_outline):
             slide["section"] = slide.get("section") or outline_item.get("section", "")
-            slide["title"] = slide.get("title") or outline_item["title"]
+            slide["title"] = outline_item["title"]
             slide["layout"] = slide.get("layout", outline_item.get("layout", "standard"))
             plan["slides"].append(slide)
+
+        # Persist every completed content block so an interruption never loses
+        # the work already produced by the local model.
+        plan["generation_status"] = "in_progress"
+        plan["_checkpoint_path"] = str(checkpoint_path)
+        save_project(plan, checkpoint_path)
+
+    plan.pop("generation_status", None)
+    plan.pop("generation_error", None)
+    plan.pop("_checkpoint_path", None)
+    try:
+        checkpoint_path.unlink(missing_ok=True)
+    except Exception:
+        pass
     return plan
 
 def regenerate_slide(settings, plan, index, progress=None):
@@ -367,32 +863,57 @@ def regenerate_slide(settings, plan, index, progress=None):
     rule = DEPTH_RULES.get(depth, DEPTH_RULES["Detalhado"])
     current = plan["slides"][index]
     other_titles = [x.get("title", "") for i, x in enumerate(plan["slides"]) if i != index]
+    sources = plan.get("sources", [])
+    citation_instruction = (
+        f"Use somente referências [n] existentes entre 1 e {len(sources)}."
+        if sources else
+        "Não inclua marcadores de citação [n], pois não há fontes externas."
+    )
     prompt = (
         f"Tema: {plan.get('topic','')}\nPúblico: {plan.get('audience','')}\n"
-        f"Profundidade: {depth}\nTítulo e foco: {current.get('title','')}\n"
-        f"Seção: {current.get('section','')}\nNão repetir estes outros slides: {other_titles}\n"
-        f"Fontes: {source_context_text(plan.get('sources', []))}\n"
+        f"Profundidade: {depth}\nTítulo exato: {current.get('title','')}\n"
+        f"Foco: {current.get('focus','')}\nSeção: {current.get('section','')}\n"
+        f"Não repetir estes outros slides: {other_titles}\n"
+        f"Fontes e trechos: {source_context_text(sources)}\n"
         f"Retorne JSON {{\"slides\":[{{\"title\":\"...\",\"section\":\"...\",\"bullets\":[...],"
         "\"layout\":\"standard|cards|comparison|process\",\"notes\":\"...\"}]}}. "
+        f"Preserve exatamente o título {current.get('title','')!r}. "
         f"Use exatamente {rule['bullets']} tópicos, com {rule['target']} por tópico. "
-        f"Notas com {rule['notes']}. Seja específico, preciso, contextualizado e não invente fatos."
+        f"Notas com {rule['notes']}. Seja específico, preciso, contextualizado e não invente fatos. "
+        + citation_instruction
     )
-    messages = [
-        {"role": "system", "content": "Você é um editor didático. Retorne somente JSON válido."},
-        {"role": "user", "content": prompt}
-    ]
+    system = "Você é um editor didático. Retorne somente JSON válido, sem markdown."
+    errors = []
     for attempt in range(3):
-        data = request_json(client, model, messages, max_tokens=1600, temperature=0.3)
-        errors = validate_slide_batch(data, [current], depth)
-        if not errors:
-            item = data["slides"][0]
-            item["section"] = item.get("section") or current.get("section", "")
-            return item
-        messages.extend([
-            {"role": "assistant", "content": json.dumps(data, ensure_ascii=False)},
-            {"role": "user", "content": "Corrija: " + " ".join(errors)}
-        ])
-    raise ValueError("O slide regenerado não atingiu a qualidade mínima:\n- " + "\n- ".join(errors[:8]))
+        attempt_prompt = prompt
+        if attempt:
+            attempt_prompt += (
+                "\nA resposta anterior falhou na validação. Gere o slide novamente do zero. "
+                "Não copie a resposta anterior. Corrija: " + " ".join(errors[:8])
+            )
+        if progress:
+            progress(f"Regenerando slide {index + 1} (tentativa {attempt + 1}/3)...")
+        try:
+            data = request_json(
+                client, model,
+                [{"role": "system", "content": system}, {"role": "user", "content": attempt_prompt}],
+                max_tokens=1800 if depth == "Aprofundado" else 1500,
+                temperature=0.2 if attempt else 0.3,
+            )
+            errors = validate_slide_batch(data, [current], depth)
+            if not errors:
+                errors = validate_citations(data["slides"], len(sources))
+            if not errors:
+                item = data["slides"][0]
+                item["section"] = item.get("section") or current.get("section", "")
+                item["title"] = current.get("title", item.get("title", "Slide"))
+                return item
+        except Exception as exc:
+            errors = [str(exc).replace("\n", " ")[:220]]
+    raise ValueError(
+        "O slide regenerado não atingiu a qualidade mínima após 3 tentativas:\n- "
+        + "\n- ".join(errors[:8])
+    )
 
 def make_app_icon():
     pix = QPixmap(128, 128)
@@ -531,16 +1052,24 @@ def make_pptx(plan, path, theme):
 
         bullets = item.get("bullets", [])[:5]
         layout = item.get("layout", "standard")
-        if layout == "cards" and len(bullets) >= 3:
+        # Five-card grids use non-overlapping 3+2 placement. Process and comparison
+        # layouts are limited to four items to keep content clear of the footer.
+        if layout == "cards" and len(bullets) == 5:
             positions = [
-                (.78, 1.78), (6.78, 1.78), (.78, 4.15), (6.78, 4.15), (3.78, 4.15)
+                (.78, 1.78), (4.82, 1.78), (8.86, 1.78),
+                (2.80, 4.12), (6.84, 4.12)
             ]
             for j, bullet in enumerate(bullets):
                 x, y = positions[j]
-                w = 5.75 if j < 4 else 5.75
-                h = 2.05
-                add_card(slide, x, y, w, h, bullet, j, colors, 14.2)
-        elif layout == "comparison" and len(bullets) >= 4:
+                add_card(slide, x, y, 3.68, 1.98, bullet, j, colors, 12.8)
+        elif layout == "cards" and len(bullets) >= 3:
+            positions = [
+                (.78, 1.78), (6.78, 1.78), (.78, 4.15), (6.78, 4.15)
+            ]
+            for j, bullet in enumerate(bullets[:4]):
+                x, y = positions[j]
+                add_card(slide, x, y, 5.75, 2.05, bullet, j, colors, 14.2)
+        elif layout == "comparison" and len(bullets) == 4:
             add_text(slide, .95, 1.68, 5.4, .34, "PERSPECTIVA A", 10,
                      ppt_color(colors["accent"]), True)
             add_text(slide, 6.95, 1.68, 5.4, .34, "PERSPECTIVA B", 10,
@@ -551,7 +1080,7 @@ def make_pptx(plan, path, theme):
                 x = .80 + col * 5.95
                 y = 2.08 + row * 2.25
                 add_card(slide, x, y, 5.55, 1.95, bullet, j, colors, 13.8)
-        elif layout == "process":
+        elif layout == "process" and len(bullets) <= 4:
             for j, bullet in enumerate(bullets):
                 y = 1.74 + j * 1.24
                 circle = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(.90), Inches(y + .19), Inches(.44), Inches(.44))
@@ -620,25 +1149,72 @@ def make_pptx(plan, path, theme):
             add_text(slide, x + .14, y + .70, 5.42, .30, snippet, 8.2,
                      ppt_color(colors["ink"]), valign=MSO_ANCHOR.TOP)
         add_footer(slide, len(plan.get("slides", [])) + 1, colors)
-    prs.save(str(path))
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        prs.save(str(temporary))
+        temporary.replace(path)
+    except Exception:
+        try:
+            temporary.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
 
 def save_project(plan, path=None):
     PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     if path is None:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = PROJECTS_DIR / f"{clean_name(plan.get('title', 'Projeto'))}-{stamp}.json"
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary = path.with_name(path.name + ".tmp")
+    payload = json.dumps(plan, ensure_ascii=False, indent=2)
+    temporary.write_text(payload, encoding="utf-8")
+    temporary.replace(path)
     return path
 
+
+def save_edited_project(plan):
+    recovery_path = plan.pop("_checkpoint_path", None)
+    draft_path = plan.pop("_draft_path", None)
+    plan.pop("generation_error", None)
+    saved = save_project(plan)
+    for previous_path in (recovery_path, draft_path):
+        if previous_path:
+            try:
+                candidate = Path(previous_path)
+                if candidate != saved:
+                    candidate.unlink(missing_ok=True)
+            except Exception:
+                pass
+    return saved
+
+
 def load_project(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValueError(f"Não foi possível ler o projeto: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("slides"), list):
         raise ValueError("O arquivo não contém um projeto SlideForge válido.")
-    data.setdefault("sources", [])
+    if not data["slides"]:
+        raise ValueError("O projeto não contém slides.")
+    for index, slide in enumerate(data["slides"], 1):
+        if not isinstance(slide, dict):
+            raise ValueError(f"O slide {index} está corrompido.")
+        if not isinstance(slide.get("bullets", []), list):
+            slide["bullets"] = []
+        slide.setdefault("title", f"Slide {index}")
+        slide.setdefault("section", "")
+        slide.setdefault("notes", "")
+        slide.setdefault("layout", "standard")
+    if not isinstance(data.get("sources", []), list):
+        data["sources"] = []
     data.setdefault("depth", "Detalhado")
     data.setdefault("theme", "Midnight")
+    data.setdefault("research_status", "unknown")
     return data
 
 class Worker(QThread):
@@ -748,6 +1324,27 @@ class ProjectEditor(QDialog):
         header.addWidget(self.save_button)
         root.addLayout(header)
 
+        generation_status = self.plan.get("generation_status")
+        research_status = self.plan.get("research_status")
+        notice_text = ""
+        if generation_status in ("interrupted", "in_progress"):
+            notice_text = (
+                f"Projeto recuperado com {len(self.plan.get('slides', []))} slides. "
+                "A geração original foi interrompida; revise e complete o material antes de exportar."
+            )
+        elif research_status == "unavailable":
+            notice_text = (
+                "A pesquisa web não encontrou fontes nesta execução. "
+                "O roteiro foi gerado sem referências externas; confira dados e citações antes de usar."
+            )
+        elif research_status == "disabled":
+            notice_text = "Pesquisa web desativada. O conteúdo foi gerado sem fontes externas."
+        if notice_text:
+            notice = QLabel(notice_text)
+            notice.setObjectName("WarningLabel")
+            notice.setWordWrap(True)
+            root.addWidget(notice)
+
         split = QSplitter(Qt.Orientation.Horizontal)
         left = QFrame()
         left.setObjectName("EditorSide")
@@ -815,7 +1412,8 @@ class ProjectEditor(QDialog):
         root.addWidget(split, 1)
 
         footer = QHBoxLayout()
-        footer.addWidget(QLabel(f"{len(self.plan.get('slides', []))} slides de conteúdo"))
+        self.slide_count_label = QLabel()
+        footer.addWidget(self.slide_count_label)
         footer.addStretch()
         self.cancel_button = QPushButton("Fechar")
         self.export_button = QPushButton("Exportar PowerPoint")
@@ -832,6 +1430,9 @@ class ProjectEditor(QDialog):
     def refresh_list(self, selected=None):
         if selected is None:
             selected = max(0, self.slide_list.currentRow())
+        if hasattr(self, "slide_count_label"):
+            count = len(self.plan.get("slides", []))
+            self.slide_count_label.setText(f"{count} slides de conteúdo")
         self.slide_list.blockSignals(True)
         self.slide_list.clear()
         for i, item in enumerate(self.plan.get("slides", []), 1):
@@ -912,34 +1513,68 @@ class ProjectEditor(QDialog):
         self.current_index = min(index, len(self.plan["slides"]) - 1)
         self.refresh_list(self.current_index)
 
+    def set_regeneration_busy(self, busy):
+        for widget in (
+            self.slide_list, self.up_button, self.down_button, self.add_button,
+            self.remove_button, self.section, self.title_edit, self.layout_combo,
+            self.bullets, self.notes, self.save_button, self.cancel_button,
+            self.export_button, self.regen_button,
+        ):
+            widget.setEnabled(not busy)
+
     def regenerate_current(self):
         self.save_current()
         if self.current_index < 0:
             return
-        self.regen_button.setEnabled(False)
-        self.editor_status.setText("A IA está reescrevendo o slide...")
-        self.worker = Worker(regenerate_slide, (self.settings, self.plan, self.current_index))
-        self.worker.done.connect(self.regenerated)
+        target_index = self.current_index
+        self.set_regeneration_busy(True)
+        self.editor_status.setText(f"A IA está reescrevendo o slide {target_index + 1}...")
+        self.worker = Worker(regenerate_slide, (self.settings, self.plan, target_index))
+        self.worker.done.connect(
+            lambda item, index=target_index: self.regenerated(item, index)
+        )
         self.worker.failed.connect(self.regeneration_failed)
         self.worker.progress.connect(self.editor_status.setText)
         self.worker.start()
 
-    def regenerated(self, item):
-        index = self.current_index
+    def regenerated(self, item, target_index=None):
+        index = self.current_index if target_index is None else target_index
+        if index < 0 or index >= len(self.plan.get("slides", [])):
+            self.set_regeneration_busy(False)
+            self.editor_status.setText("O slide original não existe mais; a resposta foi descartada.")
+            return
+        selected_row = max(0, self.slide_list.currentRow())
         self.plan["slides"][index] = item
-        self.regen_button.setEnabled(True)
-        self.refresh_list(index)
-        self.editor_status.setText("Slide regenerado. Confira o texto antes de exportar.")
+        self.set_regeneration_busy(False)
+        self.refresh_list(selected_row)
+        self.editor_status.setText(f"Slide {index + 1} regenerado. Confira o texto antes de exportar.")
 
     def regeneration_failed(self, error):
-        self.regen_button.setEnabled(True)
+        self.set_regeneration_busy(False)
         self.editor_status.setText("Não foi possível regenerar o slide.")
         QMessageBox.critical(self, "Falha na regeneração", error)
+
+    def reject(self):
+        if self.worker is not None and self.worker.isRunning():
+            self.editor_status.setText(
+                "A IA ainda está trabalhando. Aguarde a conclusão antes de fechar o editor."
+            )
+            return
+        super().reject()
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            event.ignore()
+            self.editor_status.setText(
+                "A IA ainda está trabalhando. Aguarde a conclusão antes de fechar o editor."
+            )
+            return
+        super().closeEvent(event)
 
     def save_current_project(self):
         self.save_current()
         try:
-            path = save_project(self.plan)
+            path = save_edited_project(self.plan)
             self.editor_status.setText("Projeto salvo em: " + str(path))
             QMessageBox.information(self, "Projeto salvo", str(path))
         except Exception as exc:
@@ -950,6 +1585,18 @@ class ProjectEditor(QDialog):
         if not self.plan.get("slides"):
             QMessageBox.warning(self, "Projeto vazio", "Adicione ao menos um slide.")
             return
+        if self.plan.get("generation_status") in ("interrupted", "in_progress"):
+            answer = QMessageBox.warning(
+                self,
+                "Projeto incompleto",
+                "Este projeto contém apenas os slides que foram concluídos antes da interrupção. "
+                "Revise a quantidade e o conteúdo antes de exportar.\n\nDeseja exportar mesmo assim?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.plan["generation_status"] = "reviewed_partial"
         self.accept()
 
 class CreatePage(QWidget):
@@ -1191,7 +1838,14 @@ class LibraryPage(QWidget):
                 title = data.get("title", path.stem)
                 count = len(data.get("slides", []))
                 modified = datetime.fromtimestamp(path.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
-                row = QListWidgetItem(f"{title}   •   {count} slides   •   {modified}")
+                recovery_status = data.get("generation_status")
+                recovery_tag = (
+                    "⚠ RECUPERAÇÃO • "
+                    if recovery_status in ("interrupted", "in_progress")
+                    else "PARCIAL REVISADO • " if recovery_status == "reviewed_partial"
+                    else ""
+                )
+                row = QListWidgetItem(f"{recovery_tag}{title}   •   {count} slides   •   {modified}")
                 row.setData(Qt.ItemDataRole.UserRole, str(path))
                 self.list.addItem(row)
             except Exception:
@@ -1316,7 +1970,7 @@ class SettingsPage(QWidget):
 
         self.gpu_device = QComboBox()
         self.gpu_device.setMinimumHeight(42)
-        self.gpu_device.addItem("Detec??o autom?tica", "")
+        self.gpu_device.addItem("Detecção automática", "")
         saved_gpu_device = str(settings.get("gpu_device", ""))
         self.gpu_layers = QSpinBox()
         self.gpu_layers.setRange(1, 28)
@@ -1356,8 +2010,8 @@ class SettingsPage(QWidget):
         self.gpu_info.setWordWrap(True)
         self.gpu_info.setObjectName("MutedLabel")
         warning = QLabel(
-            "A compatibilidade e a estabilidade dependem do driver e da placa de v?deo. "
-            "Em um teste anterior neste computador houve perda de sinal de v?deo. "
+            "A compatibilidade e a estabilidade dependem do driver e da placa de vídeo. "
+            "Em um teste anterior neste computador houve perda de sinal de vídeo. "
             "Salve seus trabalhos antes de usar a GPU. Se houver falhas, selecione CPU."
         )
         warning.setWordWrap(True)
@@ -1422,7 +2076,7 @@ class SettingsPage(QWidget):
         self._gpu_scan_done = True
         self.gpu_device.blockSignals(True)
         self.gpu_device.clear()
-        self.gpu_device.addItem("Detec??o autom?tica", "")
+        self.gpu_device.addItem("Detecção automática", "")
         for device in self.vulkan_devices:
             device_id = str(device).split(":", 1)[0].strip()
             self.gpu_device.addItem(str(device), device_id)
@@ -1488,9 +2142,9 @@ class SettingsPage(QWidget):
             answer = QMessageBox.warning(
                 self,
                 "Ativar GPU",
-                "A GPU ser? usada na pr?xima gera??o local. Neste computador j? ocorreu perda de sinal "
-                "de v?deo em um teste anterior. Salve seus trabalhos antes de continuar.\\n\\n"
-                "Deseja salvar esta configura??o?",
+                "A GPU será usada na próxima geração local. Neste computador já ocorreu perda de sinal "
+                "de vídeo em um teste anterior. Salve seus trabalhos antes de continuar.\\n\\n"
+                "Deseja salvar esta configuração?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1895,11 +2549,24 @@ class Window(QMainWindow):
 
     def generation_done(self, plan):
         self.create_page.set_busy(False, "Roteiro criado. Revise e edite antes de exportar.")
+        # Save a complete draft before the editor opens, so closing the editor
+        # or cancelling the export never discards a successful generation.
+        try:
+            draft_path = save_project(plan)
+            plan["_draft_path"] = str(draft_path)
+            self.library_page.refresh()
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                "Rascunho não salvo",
+                "A apresentação foi gerada, mas o rascunho automático não pôde ser salvo: "
+                + str(exc),
+            )
         editor = ProjectEditor(plan, self.settings, self)
         if editor.exec() == QDialog.DialogCode.Accepted:
             final_plan = editor.plan
             try:
-                saved = save_project(final_plan)
+                saved = save_edited_project(final_plan)
                 suggested = Path.home() / "Downloads" / (clean_name(final_plan.get("title", "SlideForge")) + ".pptx")
                 path, _ = QFileDialog.getSaveFileName(
                     self, "Exportar apresentação", str(suggested), "PowerPoint (*.pptx)"
@@ -1920,11 +2587,15 @@ class Window(QMainWindow):
             except Exception as exc:
                 QMessageBox.critical(self, "Falha ao exportar", str(exc))
         else:
-            self.create_page.status.setText("Roteiro preservado na memória. Gere novamente ou ajuste as instruções.")
+            self.library_page.refresh()
+            self.create_page.status.setText(
+                "Rascunho salvo na biblioteca. Você pode continuar a edição depois."
+            )
         self.create_page.set_busy(False)
 
     def generation_failed(self, message):
         self.create_page.set_busy(False, "A geração não foi concluída.")
+        self.library_page.refresh()
         QMessageBox.critical(self, "Não foi possível criar a apresentação", message)
 
     def open_project(self, path):
@@ -1933,7 +2604,7 @@ class Window(QMainWindow):
             editor = ProjectEditor(plan, self.settings, self)
             if editor.exec() == QDialog.DialogCode.Accepted:
                 final_plan = editor.plan
-                saved = save_project(final_plan)
+                saved = save_edited_project(final_plan)
                 suggested = Path.home() / "Downloads" / (clean_name(final_plan.get("title", "SlideForge")) + ".pptx")
                 out, _ = QFileDialog.getSaveFileName(self, "Exportar apresentação", str(suggested), "PowerPoint (*.pptx)")
                 if out:
@@ -1956,6 +2627,11 @@ class Window(QMainWindow):
                 3500,
             )
             return
+        # If the tray icon is unavailable or no longer visible, a normal close
+        # must terminate the Qt event loop instead of leaving a hidden process.
+        app = QApplication.instance()
+        if app is not None:
+            app.setQuitOnLastWindowClosed(True)
         stop_local_server()
         event.accept()
 
@@ -1980,7 +2656,7 @@ if __name__ == "__main__":
     QLocalServer.removeServer(instance_name)
     instance_server = QLocalServer()
     if not instance_server.listen(instance_name):
-        QMessageBox.critical(None, "SlideForge", "N?o foi poss?vel garantir a execu??o de uma ?nica inst?ncia.")
+        QMessageBox.critical(None, "SlideForge", "Não foi possível garantir a execução de uma única instância.")
         sys.exit(1)
 
     window = Window()

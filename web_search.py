@@ -128,44 +128,81 @@ def _wikipedia(query, max_results=2):
         pass
     return results
 
+def _search_duckduckgo(query, max_results):
+    html = _get("https://html.duckduckgo.com/html/?q=" + quote(query), 2_000_000, 18)
+    parser = _DDGParser()
+    parser.feed(html.decode("utf-8", "replace"))
+    results = []
+    seen = set()
+    for item in parser.items:
+        title = _plain(item.get("title", ""))
+        url = (item.get("url", "") or "").strip()
+        snippet = _plain(item.get("snippet", ""))
+        if not title or not url.startswith(("https://", "http://")):
+            continue
+        if "duckduckgo.com" in urlparse(url).netloc:
+            continue
+        key = url.split("#")[0]
+        if key in seen:
+            continue
+        seen.add(key)
+        results.append({
+            "title": title[:240], "url": url[:1000],
+            "snippet": snippet[:1400],
+            "domain": urlparse(url).netloc.replace("www.", "") or "Web",
+            "kind": "Página web"
+        })
+        if len(results) >= max_results:
+            break
+    return results
+
+
 def search_web(query, max_results=8, progress=None):
+    """Search for sources, but never make optional web research block slide generation."""
     query = (query or "").strip()
+    max_results = max(1, min(20, int(max_results or 8)))
     if not query:
         return []
     if progress:
         progress("Pesquisando páginas e referências na web...")
-    results = _wikipedia(query, max_results=2)
-    try:
-        html = _get("https://html.duckduckgo.com/html/?q=" + quote(query), 2_000_000, 18)
-        parser = _DDGParser()
-        parser.feed(html.decode("utf-8", "replace"))
-        seen = {r["url"].split("#")[0] for r in results}
-        for item in parser.items:
-            title = _plain(item.get("title", ""))
-            url = (item.get("url", "") or "").strip()
-            snippet = _plain(item.get("snippet", ""))
-            if not title or not url.startswith(("https://", "http://")):
-                continue
-            if "duckduckgo.com" in urlparse(url).netloc:
-                continue
-            key = url.split("#")[0]
-            if key in seen:
-                continue
-            seen.add(key)
-            results.append({
-                "title": title[:240], "url": url[:1000],
-                "snippet": snippet[:1400],
-                "domain": urlparse(url).netloc.replace("www.", "") or "Web",
-                "kind": "Página web"
-            })
-            if len(results) >= max_results:
-                break
-    except Exception:
-        pass
-    if not results:
-        raise RuntimeError("A pesquisa não retornou páginas. Verifique a conexão ou reformule o tema.")
 
-    # Extract real page paragraphs from up to three results; failures leave the search snippet intact.
+    # Long prompts can be too specific for public search engines. Retry once with
+    # a compact query before declaring the research provider temporarily unavailable.
+    candidates = [query]
+    compact = " ".join(re.findall(r"[\wÀ-ÿ'-]+", query)[:9]).strip()
+    if compact and compact.casefold() != query.casefold():
+        candidates.append(compact)
+
+    results = []
+    search_errors = []
+    for candidate in candidates:
+        try:
+            results.extend(_wikipedia(candidate, max_results=min(2, max_results)))
+        except Exception as exc:
+            search_errors.append(type(exc).__name__)
+        try:
+            results.extend(_search_duckduckgo(candidate, max_results))
+        except Exception as exc:
+            search_errors.append(type(exc).__name__)
+
+        unique = []
+        seen = set()
+        for source in results:
+            url = str(source.get("url", "")).split("#")[0]
+            if url and url not in seen:
+                seen.add(url)
+                unique.append(source)
+        results = unique[:max_results]
+        if results:
+            break
+
+    if not results:
+        if progress:
+            progress(
+                "Pesquisa web indisponível ou sem resultados; continuando a geração sem fontes externas."
+            )
+        return []
+
     if progress:
         progress("Lendo trechos das páginas encontradas...")
     fetched = 0

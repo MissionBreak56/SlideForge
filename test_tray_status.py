@@ -70,6 +70,14 @@ if tray_available:
     assert state.get("hidden") is True, state
     assert state.get("tray_visible") is True, state
     assert state.get("quit_flag") is True, state
+    # Simulate Windows hiding/removing the tray icon: closing must not leave
+    # a background-only process alive.
+    window._allow_quit = False
+    window._tray_icon.hide()
+    window.show()
+    window.close()
+    assert app.quitOnLastWindowClosed() is True
+    print("HIDDEN_TRAY_CLOSE_EXITS_OK")
 else:
     window.close()
     assert app.quitOnLastWindowClosed()

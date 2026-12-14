@@ -17,7 +17,7 @@ A distribuição é compilada em modo **onedir**. O executável abre diretamente
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com `ABRIR_SLIDEFORGE.bat` ou execute `dist\SlideForge\SlideForge.exe`. Mantenha toda a pasta `dist\SlideForge`; o EXE depende dos arquivos ao lado dele.
+Abra com `ABRIR_SLIDEFORGE.bat` ou execute `dist_trayfix\SlideForge\SlideForge.exe`. Mantenha toda a pasta `dist_trayfix\SlideForge`; o EXE depende dos arquivos ao lado dele. A versão anterior pode permanecer nas pastas `dist` e `dist_next`.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64.
@@ -36,8 +36,13 @@ Para gerar a distribuição otimizada, execute `BUILD_EXE.bat`.
 
 ## Testes
 - `python test_startup.py`: confirma inicialização sem varredura Vulkan e imports pesados adiados.
-- `python test_long_generation.py`: valida o fluxo de geração de 24 slides com respostas simuladas.
-- `python test_search_provider.py` e `python test_websearch.py`: verificam pesquisa web.
+- `python test_long_generation.py`: valida a geração simulada de 24 slides, respostas vazias e recuperação de tentativas.
+- `python test_outline_fallback.py`: verifica a reconstrução slide por slide quando um bloco do roteiro retorna vazio.
+- `python test_generation_recovery.py`: verifica preservação de slides quando a geração é interrompida.
+- `python test_search_fallback.py`: confirma que a indisponibilidade da pesquisa web não bloqueia a IA.
+- `python test_project_io.py`: valida leitura, gravação atômica e limpeza de rascunhos.
+- `python test_pptx_layouts.py`: verifica exportação e distribuição visual dos layouts.
+- `python test_search_provider.py` e `python test_websearch.py`: verificam pesquisa web real.
 - `python test_tray_status.py`: verifica indicador, temas e bandeja.
 - Os testes simulados não substituem uma geração completa com o modelo real.
 

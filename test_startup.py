@@ -27,11 +27,11 @@ assert len(main.THEMES) >= 10
 
 page = window.settings_page
 page.backend.setCurrentIndex(0)
-assert "CPU selecionada" in window.backend_note.text()
+assert "MECANISMO SELECIONADO: IA local • CPU" in window.runtime_status.text()
 page.backend.setCurrentIndex(1)
-assert "GPU Vulkan selecionada" in window.backend_note.text()
+assert "MECANISMO SELECIONADO: IA local • GPU Vulkan" in window.runtime_status.text()
 page.gpu_layers.setValue(12)
-assert "12/28 camadas" in window.backend_note.text()
+assert "12/28 camadas" in window.runtime_status.text()
 
 window.stack.setCurrentIndex(2)
 deadline = time.time() + 5

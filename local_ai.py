@@ -328,5 +328,3 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
     else:
         guidance = "Não foi possível iniciar a IA integrada em CPU."
     raise RuntimeError(guidance + "\\nLog: " + str(log_path) + "\\n" + detail)
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]

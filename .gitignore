@@ -3,6 +3,10 @@ __pycache__/
 *.py[cod]
 build/
 dist/
+build_next/
+dist_next/
+build_trayfix/
+dist_trayfix/
 *.log
 *.part
 *.bak*

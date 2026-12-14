@@ -248,8 +248,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
     if progress:
         progress("Planejando a sequência didática e a ordem dos slides...")
     outline_system = (
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        "Você é um editor-chefe de apresentações. Retorne somente JSON válido com "
+        "Você é um editor-chefe de apresentações. Retorne somente JSON válido com "
         "{\"title\":\"...\",\"subtitle\":\"...\",\"slides\":[{\"title\":\"...\","
         "\"section\":\"...\",\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
         "Crie uma narrativa progressiva, sem repetição, com introdução, desenvolvimento e síntese. "
@@ -499,8 +498,7 @@ def make_pptx(plan, path, theme):
     decor.line.fill.background()
     decor2 = cover.shapes.add_shape(MSO_SHAPE.OVAL, Inches(10.7), Inches(3.8), Inches(3.8), Inches(3.8))
     decor2.fill.solid()
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]    decor2.fill.fore_color.rgb = ppt_color(colors["accent"])
+    decor2.fill.fore_color.rgb = ppt_color(colors["accent"])
     decor2.fill.transparency = 45
     decor2.line.fill.background()
     add_brand_mark(cover, .95, .86, .58, colors)
@@ -750,8 +748,7 @@ class ProjectEditor(QDialog):
         header.addWidget(self.save_button)
         root.addLayout(header)
 
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        split = QSplitter(Qt.Orientation.Horizontal)
+        split = QSplitter(Qt.Orientation.Horizontal)
         left = QFrame()
         left.setObjectName("EditorSide")
         left.setMinimumWidth(260)
@@ -960,6 +957,7 @@ class CreatePage(QWidget):
 
     def __init__(self, settings):
         super().__init__()
+        self.setObjectName("CreatePage")
         self.settings = settings
         self.theme = settings.get("theme", "Midnight")
         root = QVBoxLayout(self)
@@ -1001,8 +999,7 @@ class CreatePage(QWidget):
         ])
         self.count = QSpinBox()
         self.count.setRange(3, 24)
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        self.count.setValue(12)
+        self.count.setValue(12)
         self.depth = QComboBox()
         self.depth.addItems(["Equilibrado", "Detalhado", "Aprofundado"])
         self.depth.setCurrentText("Detalhado")
@@ -1152,6 +1149,7 @@ class LibraryPage(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("LibraryPage")
         root = QVBoxLayout(self)
         root.setContentsMargins(34, 28, 34, 28)
         title = QLabel("Sua biblioteca")
@@ -1228,6 +1226,7 @@ class SettingsPage(QWidget):
 
     def __init__(self, settings):
         super().__init__()
+        self.setObjectName("SettingsPage")
         # Keep settings usable on shorter displays: the entire page scrolls.
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1237,6 +1236,7 @@ class SettingsPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget()
+        body.setObjectName("SettingsBody")
         content = QVBoxLayout(body)
         content.setContentsMargins(34, 28, 34, 28)
         content.setSpacing(16)
@@ -1250,13 +1250,6 @@ class SettingsPage(QWidget):
         subtitle.setObjectName("PageSubtitle")
         root.addWidget(title)
         root.addWidget(subtitle)
-
-        self.runtime_status = QLabel()
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]        self.runtime_status.setObjectName("BackendStatus")
-        self.runtime_status.setWordWrap(True)
-        self.runtime_status.setMinimumHeight(54)
-        root.addWidget(self.runtime_status)
 
         appearance_card = QFrame()
         appearance_card.setObjectName("SurfaceCard")
@@ -1504,7 +1497,6 @@ class SettingsPage(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]
         self.save_requested.emit({
             "mode": self.mode.currentText(),
             "url": self.url.text().strip() if not local else "",
@@ -1633,6 +1625,25 @@ class Window(QMainWindow):
             side.addWidget(button)
         self.nav_buttons[0].setChecked(True)
         side.addStretch()
+
+        # Runtime indicator stays pinned to the bottom-left of the sidebar.
+        self.sidebar_status = QFrame()
+        self.sidebar_status.setObjectName("SidebarStatus")
+        status_layout = QVBoxLayout(self.sidebar_status)
+        status_layout.setContentsMargins(12, 11, 12, 11)
+        status_layout.setSpacing(7)
+        status_heading = QLabel("MECANISMO DE IA")
+        status_heading.setStyleSheet(
+            "color:#AAB6CC;font-size:7.5pt;font-weight:800;letter-spacing:1px;"
+        )
+        status_layout.addWidget(status_heading)
+        self.runtime_status = QLabel()
+        self.runtime_status.setObjectName("BackendStatus")
+        self.runtime_status.setWordWrap(True)
+        self.runtime_status.setMinimumHeight(76)
+        status_layout.addWidget(self.runtime_status)
+        side.addWidget(self.sidebar_status)
+
         root.addWidget(sidebar)
         root.addWidget(self.stack, 1)
 
@@ -1719,7 +1730,7 @@ class Window(QMainWindow):
             lines.append(str(activity)[:110])
         elif self._backend_activity:
             lines.append(self._backend_activity[:110])
-        self.settings_page.runtime_status.setText(chr(10).join(lines))
+        self.runtime_status.setText(chr(10).join(lines))
 
     def set_theme_preference(self, enabled):
         self.settings["ui_theme"] = "dark" if enabled else "light"
@@ -1730,59 +1741,64 @@ class Window(QMainWindow):
         dark = self.settings.get("ui_theme", "light") == "dark"
         if dark:
             stylesheet = """
-                QWidget { font-family:'Segoe UI'; font-size:10pt; color:#E6EAF2; }
-                QMainWindow { background:#0D1320; }
-                QFrame#Sidebar { background:#090E19; border-right:1px solid #202B40; }
-                QFrame#SidebarStatus { background:#172235; border:1px solid #2A3A54; border-radius:12px; }
-                QPushButton#NavButton { color:#9DAAC0; background:transparent; text-align:left; padding:13px 12px; border:0; border-radius:9px; font-weight:600; }
-                QPushButton#NavButton:hover { background:#1B2940; color:#FFFFFF; }
-                QPushButton#NavButton:checked { background:#293653; color:#FFFFFF; border-left:3px solid #968BFF; }
-                QPushButton#ThemeToggle { color:#E0E7F2; background:#172235; border:1px solid #2B3A52; text-align:left; padding:11px 12px; border-radius:9px; }
-                QFrame#SurfaceCard { background:#171F30; border:1px solid #2A354A; border-radius:14px; }
-                QLabel#PageTitle { color:#F1F5FB; font-size:23pt; font-weight:750; }
-                QLabel#PageSubtitle { color:#A2AEC1; font-size:10pt; }
-                QLabel#SectionTitle { color:#EAF0FA; font-size:13pt; font-weight:700; }
-                QLabel#StepPill { background:#302D55; color:#C0B9FF; border-radius:15px; font-weight:800; }
-                QLabel#FieldLabel { color:#C1CAD8; font-size:9pt; font-weight:700; }
-                QLabel#MutedLabel { color:#9AA8BD; font-size:9pt; }
-                QLabel#WarningLabel { color:#FFC98A; background:#352A20; border:1px solid #65482F; border-radius:9px; padding:10px; }
-                QLabel#BackendStatus { color:#C9C4FF; background:#262546; border:1px solid #474174; border-radius:9px; padding:9px 11px; font-weight:700; }
+                QWidget { font-family:'Segoe UI'; font-size:10pt; color:#EAF0F8; }
+                QMainWindow, QStackedWidget, QWidget#CreatePage, QWidget#LibraryPage,
+                QWidget#SettingsPage, QWidget#SettingsBody { background:#0D1524; }
+                QFrame#Sidebar { background:#080F1C; border-right:1px solid #1C2B40; }
+                QFrame#SidebarStatus { background:#15233A; border:1px solid #344762; border-radius:12px; }
+                QPushButton#NavButton { color:#B4C0D2; background:transparent; text-align:left; padding:13px 12px; border:0; border-radius:9px; font-weight:600; }
+                QPushButton#NavButton:hover { background:#1B2B43; color:#FFFFFF; }
+                QPushButton#NavButton:checked { background:#303F60; color:#FFFFFF; border-left:3px solid #A093FF; }
+                QPushButton#ThemeToggle { color:#E8EEF8; background:#18263B; border:1px solid #344762; text-align:left; padding:11px 12px; border-radius:9px; }
+                QFrame#SurfaceCard { background:#152238; border:1px solid #2B3E59; border-radius:14px; }
+                QLabel#PageTitle { color:#F4F7FC; font-size:23pt; font-weight:750; }
+                QLabel#PageSubtitle { color:#B0BDD0; font-size:10pt; }
+                QLabel#SectionTitle { color:#EDF2FA; font-size:13pt; font-weight:700; }
+                QLabel#StepPill { background:#302D59; color:#D0C9FF; border-radius:15px; font-weight:800; }
+                QLabel#FieldLabel { color:#D0D9E6; font-size:9pt; font-weight:700; }
+                QLabel#MutedLabel { color:#A9B7CA; font-size:9pt; }
+                QLabel#WarningLabel { color:#FFD39A; background:#382B22; border:1px solid #765638; border-radius:9px; padding:10px; }
+                QLabel#BackendStatus { color:#F0F4FC; background:transparent; border:0; padding:0; font-weight:700; font-size:9pt; }
                 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
-                    background:#101827; border:1px solid #344158; border-radius:9px;
-                    padding:9px 11px; color:#E6EAF2; selection-background-color:#655BCE;
+                    background:#0B1728; border:1px solid #354A65; border-radius:9px;
+                    padding:9px 11px; color:#EAF0F8; selection-background-color:#665BCF;
                 }
-                QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border:1px solid #8B80FF; }
+                QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border:1px solid #A093FF; }
                 QComboBox::drop-down { border:0; width:24px; }
-                QPushButton { background:#263247; color:#E2E8F1; border:1px solid #35445D; border-radius:9px; padding:9px 14px; font-weight:600; }
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]                QPushButton:hover { background:#31415C; }
-                QPushButton[primary="true"] { background:#6258D6; color:#FFFFFF; border:1px solid #7168E5; }
-                QPushButton[primary="true"]:hover { background:#766CEB; }
-                QPushButton:disabled { background:#202A3B; color:#69778E; }
-                QCheckBox { color:#D5DDEA; spacing:8px; font-weight:600; }
+                QPushButton { background:#1E2D44; color:#E8EEF7; border:1px solid #3A4D67; border-radius:9px; padding:9px 14px; font-weight:600; }
+                QPushButton:hover { background:#2A3C58; }
+                QPushButton[primary="true"] { background:#685DE0; color:#FFFFFF; border:1px solid #887EFF; }
+                QPushButton[primary="true"]:hover { background:#7A70EE; }
+                QPushButton:disabled { background:#1A2638; color:#77869C; }
+                QCheckBox { color:#E1E8F2; spacing:8px; font-weight:600; }
                 QCheckBox::indicator { width:18px; height:18px; }
                 QCheckBox#ThemeSwitch { spacing:12px; padding:8px 0; font-weight:700; }
-                QCheckBox#ThemeSwitch::indicator { width:42px; height:22px; border-radius:11px; background:#344158; border:1px solid #52617A; }
-                QCheckBox#ThemeSwitch::indicator:checked { background:#675DE8; border:1px solid #8B80FF; }
-                QProgressBar { border:0; background:#29364B; border-radius:4px; height:7px; }
-                QProgressBar::chunk { background:#8176F2; border-radius:4px; }
-                QListWidget { background:#111A29; border:1px solid #2D3A50; border-radius:10px; padding:6px; }
-                QListWidget::item { padding:12px; border-radius:7px; color:#D8E0EC; }
-                QListWidget::item:selected { background:#34345E; color:#E5E1FF; }
-                QFrame#EditorSide { background:#121B2A; border:1px solid #2D3A50; border-radius:12px; }
+                QCheckBox#ThemeSwitch::indicator { width:42px; height:22px; border-radius:11px; background:#35465E; border:1px solid #526984; }
+                QCheckBox#ThemeSwitch::indicator:checked { background:#7569EB; border:1px solid #A093FF; }
+                QProgressBar { border:0; background:#2A3A52; border-radius:4px; height:7px; }
+                QProgressBar::chunk { background:#9488FF; border-radius:4px; }
+                QListWidget { background:#0F1B2D; border:1px solid #30435E; border-radius:10px; padding:6px; }
+                QListWidget::item { padding:12px; border-radius:7px; color:#E0E8F3; }
+                QListWidget::item:selected { background:#39446C; color:#F0EDFF; }
+                QFrame#EditorSide { background:#111E31; border:1px solid #30435E; border-radius:12px; }
                 QScrollArea { background:transparent; border:0; }
+                QScrollBar:vertical { background:#101B2C; width:10px; margin:2px; border-radius:5px; }
+                QScrollBar::handle:vertical { background:#3A4B66; min-height:28px; border-radius:5px; }
+                QScrollBar::handle:vertical:hover { background:#596A88; }
+                QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
             """
         else:
             stylesheet = """
                 QWidget { font-family:'Segoe UI'; font-size:10pt; color:#202A3B; }
-                QMainWindow { background:#F3F5F9; }
+                QMainWindow, QStackedWidget, QWidget#CreatePage, QWidget#LibraryPage,
+                QWidget#SettingsPage, QWidget#SettingsBody { background:#F3F5F9; }
                 QFrame#Sidebar { background:#101827; border-right:1px solid #27344B; }
-                QFrame#SidebarStatus { background:#202B40; border:1px solid #2B3850; border-radius:12px; }
+                QFrame#SidebarStatus { background:#202E46; border:1px solid #354862; border-radius:12px; }
                 QPushButton#NavButton { color:#AEB8CA; background:transparent; text-align:left; padding:13px 12px; border:0; border-radius:9px; font-weight:600; }
                 QPushButton#NavButton:hover { background:#1D293E; color:#FFFFFF; }
                 QPushButton#NavButton:checked { background:#2B3653; color:#FFFFFF; border-left:3px solid #8D83FF; }
                 QPushButton#ThemeToggle { color:#E0E7F2; background:#202B40; border:1px solid #35435B; text-align:left; padding:11px 12px; border-radius:9px; }
-                QFrame#SurfaceCard { background:#FFFFFF; border:1px solid #E6EAF1; border-radius:14px; }
+                QFrame#SurfaceCard { background:#FFFFFF; border:1px solid #DDE4EF; border-radius:14px; }
                 QLabel#PageTitle { color:#172238; font-size:23pt; font-weight:750; }
                 QLabel#PageSubtitle { color:#7A8495; font-size:10pt; }
                 QLabel#SectionTitle { color:#202B3E; font-size:13pt; font-weight:700; }
@@ -1790,7 +1806,7 @@ class Window(QMainWindow):
                 QLabel#FieldLabel { color:#536073; font-size:9pt; font-weight:700; }
                 QLabel#MutedLabel { color:#7D8798; font-size:9pt; }
                 QLabel#WarningLabel { color:#8A4B12; background:#FFF4E5; border:1px solid #F1D1A9; border-radius:9px; padding:10px; }
-                QLabel#BackendStatus { color:#5147B8; background:#F0EEFF; border:1px solid #DAD5FF; border-radius:9px; padding:9px 11px; font-weight:700; }
+                QLabel#BackendStatus { color:#E4EAF5; background:transparent; border:0; padding:0; font-weight:700; font-size:8.5pt; }
                 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
                     background:#FFFFFF; border:1px solid #DDE3EC; border-radius:9px;
                     padding:9px 11px; color:#202A3B; selection-background-color:#6C63FF;
@@ -1984,5 +2000,3 @@ if __name__ == "__main__":
     instance_server.newConnection.connect(restore_existing_window)
     window.show()
     sys.exit(app.exec())
-
-[executed on device: X99-PC (ac21863b-926b-4ad0-a2ec-22f8db0d245e)]

@@ -6,12 +6,21 @@ cd "$(dirname "$0")"
 
 TAG="${1:-}"
 if [ -z "$TAG" ]; then
-  # Pega a build mais recente que já tenha arquivos publicados.
-  for t in $(curl -fsSL https://github.com/ggml-org/llama.cpp/releases.atom | grep -o '<title>b[0-9]*' | sed 's/<title>//' | head -15); do
-    if curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/expanded_assets/$t" | grep -q "bin-ubuntu-vulkan-x64.tar.gz"; then
-      TAG="$t"; break
-    fi
-  done
+  TAG="$(python3 - <<'PY'
+import json
+import urllib.request
+
+url = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=50"
+request = urllib.request.Request(url, headers={"User-Agent": "SlideForge-runtime-fetch"})
+with urllib.request.urlopen(request, timeout=30) as response:
+    releases = json.load(response)
+for release in releases:
+    if any(asset.get("name", "").endswith("-bin-ubuntu-vulkan-x64.tar.gz")
+           for asset in release.get("assets", [])):
+        print(release["tag_name"])
+        break
+PY
+)"
 fi
 [ -n "$TAG" ] || { echo "Nao foi possivel descobrir a tag do llama.cpp. Informe uma: $0 b13304" >&2; exit 1; }
 

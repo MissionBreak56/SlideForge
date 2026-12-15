@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  QT_QPA_PLATFORM: offscreen
+  LLAMA_CPP_TAG: b13331
+
 jobs:
   build:
     runs-on: windows-latest
@@ -26,7 +30,8 @@ jobs:
       - name: Baixar runtime llama.cpp (Vulkan, Windows x64)
         shell: pwsh
         run: |
-          gh release download --repo ggml-org/llama.cpp --pattern "llama-*-bin-win-vulkan-x64.zip" --dir llama_dl
+          New-Item -ItemType Directory -Force llama_dl | Out-Null
+          gh release download "$env:LLAMA_CPP_TAG" --repo ggml-org/llama.cpp --pattern "llama-$($env:LLAMA_CPP_TAG)-bin-win-vulkan-x64.zip" --dir llama_dl
           Expand-Archive -Path (Get-ChildItem llama_dl\*.zip | Select-Object -First 1).FullName -DestinationPath llama_x -Force
           $server = Get-ChildItem llama_x -Recurse -Filter llama-server.exe | Select-Object -First 1
           if (-not $server) { throw "llama-server.exe não encontrado no pacote do llama.cpp" }

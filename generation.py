@@ -146,6 +146,9 @@ def validate_outline(data, count):
         data["slides"] = slides
     if not isinstance(slides, list):
         return ["A chave 'slides' precisa conter uma lista."]
+    if len(slides) > count >= 1:
+        slides = slides[:count]  # slides excedentes do roteiro são descartados
+        data["slides"] = slides
     if len(slides) != count:
         errors.append(f"A estrutura precisa conter exatamente {count} slides.")
     titles = set()
@@ -163,6 +166,9 @@ def validate_outline(data, count):
             if key in titles:
                 errors.append(f"Slide {i}: título repetido.")
             titles.add(key)
+        if not focus and title:
+            focus = title  # sem foco explícito, o próprio título orienta o conteúdo
+            item["focus"] = focus
         if not focus:
             errors.append(f"Slide {i}: foco de conteúdo ausente.")
         else:
@@ -171,12 +177,70 @@ def validate_outline(data, count):
                 errors.append(f"Slide {i}: foco repetido.")
             focuses.add(key)
         layout = str(item.get("layout", "standard")).strip().lower()
-        if layout not in {"standard", "cards", "comparison", "process"}:
-            errors.append(f"Slide {i}: layout inválido.")
+        item["layout"] = layout if layout in {"standard", "cards", "comparison", "process"} else "standard"
     return errors
 
 
-def validate_slide_batch(data, expected, depth):
+_TERMINAL = (".", "!", "?", "…", "”", '"', "]")
+_NOTE_TEMPLATES = (
+    "Ao apresentar este slide, destaque que {x}",
+    "Para fixar a ideia, explique com um exemplo prático que {x}",
+    "Conecte com o público lembrando que {x}",
+    "Finalize o ponto reforçando que {x}",
+)
+
+
+def _lower_first(text):
+    text = text.strip().rstrip(".!?…")
+    if len(text) > 1 and text[0].isupper() and text[1].islower():
+        return text[0].lower() + text[1:]
+    return text
+
+
+def _repair_notes(slide, rule):
+    """Último recurso: completa notas curtas com frases derivadas dos próprios tópicos do slide."""
+    notes = slide.get("notes", "")
+    if isinstance(notes, list):
+        notes = " ".join(str(part) for part in notes)
+    notes = re.sub(r"([^.!?…\s])[ \t]*\n+[ \t]*", r"\1. ", str(notes or "").strip())
+    notes = re.sub(r"\s*\n+\s*", " ", notes).strip()
+    if notes and not notes.endswith(_TERMINAL):
+        notes = notes.rstrip(",;:") + "."
+    bullets = [str(b).strip() for b in slide.get("bullets", []) if str(b).strip()]
+    for index, bullet in enumerate(bullets):
+        if (sentence_count(notes) >= rule["notes_min_sentences"]
+                and word_count(notes) >= rule["notes_min_words"]):
+            break
+        template = _NOTE_TEMPLATES[index % len(_NOTE_TEMPLATES)]
+        notes = (notes + " " + template.format(x=_lower_first(bullet)) + ".").strip()
+    slide["notes"] = notes
+
+
+def _trim_bullet(text, limit):
+    """Reduz um tópico longo ao último trecho completo que cabe no limite de palavras."""
+    words = text.split()
+    if len(words) <= limit:
+        return text
+    cut = " ".join(words[:limit])
+    for mark in (". ", "; ", ", "):
+        position = cut.rfind(mark)
+        if position > len(cut) * 0.55:
+            return cut[:position].rstrip(",;") + "."
+    return cut.rstrip(",;:") + "."
+
+
+def _split_bullet_text(value):
+    parts = re.split(r"\n+|\s*[•▪●]\s*|\s+-\s+(?=[A-ZÀ-Ý])", value)
+    return [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", p).strip() for p in parts if p.strip()]
+
+
+def validate_slide_batch(data, expected, depth, final_attempt=False):
+    """Valida (e corrige o que for seguro) a resposta de conteúdo.
+
+    Correções estruturais sempre são aplicadas: título do roteiro, layout padrão, tópicos
+    em texto único ou em excesso. Na última tentativa (final_attempt) também são aplicados
+    ajustes de último recurso para notas curtas e tópicos longos, para não perder o slide.
+    """
     rule = DEPTH_RULES.get(depth, DEPTH_RULES["Detalhado"])
     errors = []
     if not isinstance(data, dict):
@@ -189,6 +253,21 @@ def validate_slide_batch(data, expected, depth):
         data["slides"] = slides
     if not isinstance(slides, list):
         return ["A chave 'slides' precisa conter uma lista."]
+    if len(slides) > len(expected) >= 1:
+        # A IA devolveu slides a mais: mantém os que correspondem ao roteiro (ou os primeiros).
+        wanted = [_normalize_text(item.get("title", "")) for item in expected]
+        picked = []
+        for slide in slides:
+            if isinstance(slide, dict) and _normalize_text(slide.get("title", "")) in wanted \
+                    and len(picked) < len(expected):
+                picked.append(slide)
+        for slide in slides:
+            if len(picked) >= len(expected):
+                break
+            if slide not in picked:
+                picked.append(slide)
+        slides = picked
+        data["slides"] = slides
     if len(slides) != len(expected):
         return [
             f"A chamada solicitava {len(expected)} slide(s), mas a IA devolveu {len(slides)}. "
@@ -202,11 +281,24 @@ def validate_slide_batch(data, expected, depth):
             continue
         expected_item = expected[i - 1] if i <= len(expected) else {}
         title = str(slide.get("title", "")).strip()
-        if not title:
+        if expected_item.get("title"):
+            # O título oficial vem do roteiro; divergências de redação não justificam nova tentativa.
+            slide["title"] = expected_item["title"]
+        elif not title:
             errors.append(f"Slide {i}: título ausente.")
-        elif expected_item.get("title") and _normalize_text(title) != _normalize_text(expected_item["title"]):
-            errors.append(f"Slide {i}: o título deve corresponder ao roteiro: {expected_item['title']}.")
+        layout = str(slide.get("layout", "standard")).strip().lower()
+        if layout not in {"standard", "cards", "comparison", "process"}:
+            layout = "standard"
+        slide["layout"] = layout
+
         bullets = slide.get("bullets", [])
+        if isinstance(bullets, str):
+            bullets = _split_bullet_text(bullets)
+        if isinstance(bullets, list):
+            bullets = [b for b in bullets if not isinstance(b, str) or b.strip()]
+            if len(bullets) > rule["bullets"]:
+                bullets = bullets[:rule["bullets"]]
+        slide["bullets"] = bullets
         if not isinstance(bullets, list) or len(bullets) != rule["bullets"]:
             errors.append(f"Slide {i}: precisa conter exatamente {rule['bullets']} tópicos.")
             continue
@@ -215,20 +307,30 @@ def validate_slide_batch(data, expected, depth):
             if not isinstance(bullet, str) or not bullet.strip():
                 errors.append(f"Slide {i}, tópico {j}: conteúdo vazio ou inválido.")
                 continue
+            if final_attempt and word_count(bullet) > rule["max"] + 12:
+                bullet = _trim_bullet(bullet.strip(), rule["max"])
+                slide["bullets"][j - 1] = bullet
             key = _normalize_text(bullet)
             if key in normalized_bullets:
                 errors.append(f"Slide {i}, tópico {j}: conteúdo repetido.")
             normalized_bullets.add(key)
             size = word_count(bullet)
-            if size < rule["min"]:
+            # Tolerância de 2 palavras: um tópico um pouco abaixo da meta não invalida o slide.
+            if size < max(2, rule["min"] - 2):
                 errors.append(f"Slide {i}, tópico {j}: curto ({size} palavras; mínimo {rule['min']}).")
             if size > rule["max"] + 12:
                 errors.append(f"Slide {i}, tópico {j}: excessivamente longo ({size} palavras).")
             # Slide copy can be concise; normalize final punctuation rather than
             # rejecting an otherwise valid idea for a missing terminal period.
-            if not bullet.strip().endswith((".", "!", "?", "”", '"', "]")):
+            if not bullet.strip().endswith(_TERMINAL):
                 slide["bullets"][j - 1] = bullet.strip().rstrip(",;:") + "."
-        notes = str(slide.get("notes", "")).strip()
+        if final_attempt:
+            _repair_notes(slide, rule)
+        notes = slide.get("notes", "")
+        if isinstance(notes, list):
+            notes = " ".join(str(part) for part in notes)
+        notes = str(notes or "").strip()
+        slide["notes"] = notes
         minimum_notes = rule["notes_min_words"]
         minimum_sentences = rule["notes_min_sentences"]
         if word_count(notes) < minimum_notes:
@@ -239,10 +341,24 @@ def validate_slide_batch(data, expected, depth):
             errors.append(
                 f"Slide {i}: notas precisam conter pelo menos {minimum_sentences} frases completas."
             )
-        layout = str(slide.get("layout", "standard")).strip().lower()
-        if layout not in {"standard", "cards", "comparison", "process"}:
-            errors.append(f"Slide {i}: layout inválido.")
     return errors
+
+
+def strip_invalid_citations(slides, source_count):
+    """Remove referências [n] que não existem na lista de fontes (alucinação comum de modelos 7B)."""
+    def clean(text):
+        def keep(match):
+            number = int(match.group(1))
+            return match.group(0) if 1 <= number <= source_count else ""
+        return re.sub(r"\s*\[(\d{1,2})\]", keep, text)
+
+    for slide in slides:
+        if not isinstance(slide, dict):
+            continue
+        if isinstance(slide.get("bullets"), list):
+            slide["bullets"] = [clean(b) if isinstance(b, str) else b for b in slide["bullets"]]
+        if isinstance(slide.get("notes"), str):
+            slide["notes"] = clean(slide["notes"])
 
 
 def validate_citations(slides, source_count):
@@ -502,7 +618,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             try:
                 chunk_outline = request_json(
                     client, model, messages,
-                    max_tokens=chunk_tokens,
+                    max_tokens=chunk_tokens + 300 * attempt,
                     temperature=0.2 if attempt else 0.3,
                 )
                 chunk_errors = validate_outline(
@@ -739,11 +855,14 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             try:
                 batch_data = request_json(
                     client, model, messages,
-                    max_tokens=content_tokens,
+                    max_tokens=content_tokens + 500 * attempt,  # mais espaço se a resposta anterior foi cortada
                     temperature=0.22 if attempt else 0.32,
                 )
-                last_errors = validate_slide_batch(batch_data, batch_outline, depth)
+                last_errors = validate_slide_batch(
+                    batch_data, batch_outline, depth, final_attempt=(attempt == 2)
+                )
                 if not last_errors:
+                    strip_invalid_citations(batch_data["slides"], len(sources))
                     last_errors = validate_citations(batch_data["slides"], len(sources))
                 if not last_errors:
                     break
@@ -839,11 +958,12 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
             data = request_json(
                 client, model,
                 [{"role": "system", "content": system}, {"role": "user", "content": attempt_prompt}],
-                max_tokens=1800 if depth == "Aprofundado" else 1500,
+                max_tokens=(1800 if depth == "Aprofundado" else 1500) + 400 * attempt,
                 temperature=0.2 if attempt else 0.3,
             )
-            errors = validate_slide_batch(data, [current], depth)
+            errors = validate_slide_batch(data, [current], depth, final_attempt=(attempt == 2))
             if not errors:
+                strip_invalid_citations(data["slides"], len(sources))
                 errors = validate_citations(data["slides"], len(sources))
             if not errors:
                 item = data["slides"][0]

@@ -59,7 +59,7 @@ Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `r
 - Os testes simulados não substituem uma geração completa com o modelo real.
 
 ## Release
-Envie uma tag `vX.Y.Z` (`git tag v2.3.0 && git push origin v2.3.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
+Envie uma tag `vX.Y.Z` (`git tag v2.3.1 && git push origin v2.3.1`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
 
 ## Licença
 MIT (veja `LICENSE`).

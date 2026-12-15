@@ -1,6 +1,6 @@
 name: Release
 
-# Publica uma release (Windows + Linux) ao enviar uma tag, por exemplo: git tag v2.3.0 && git push origin v2.3.0
+# Publica uma release (Windows + Linux) ao enviar uma tag, por exemplo: git tag v2.3.1 && git push origin v2.3.1
 on:
   push:
     tags: ["v*"]

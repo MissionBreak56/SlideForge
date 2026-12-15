@@ -30,6 +30,7 @@ jobs:
           Expand-Archive -Path (Get-ChildItem llama_dl\*.zip | Select-Object -First 1).FullName -DestinationPath llama_x -Force
           $server = Get-ChildItem llama_x -Recurse -Filter llama-server.exe | Select-Object -First 1
           if (-not $server) { throw "llama-server.exe não encontrado no pacote do llama.cpp" }
+          New-Item -ItemType Directory -Force runtime\llama | Out-Null
           Copy-Item "$($server.DirectoryName)\*" runtime\llama -Recurse -Force
 
       - name: Compilar (PyInstaller, onedir)

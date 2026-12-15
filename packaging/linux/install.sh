@@ -4,12 +4,19 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PREFIX="${SLIDEFORGE_PREFIX:-$HOME/.local/opt/SlideForge}"
+PREFIX="$(realpath -m "$PREFIX")"
+HOME_REAL="$(realpath -m "$HOME")"
 BIN_DIR="$HOME/.local/bin"
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 [ -x "$HERE/SlideForge" ] || { echo "Execute este script de dentro da pasta SlideForge extraída." >&2; exit 1; }
 
-mkdir -p "$PREFIX" "$BIN_DIR" "$APPS_DIR"
+[ "$PREFIX" != "/" ] && [ "$PREFIX" != "$HOME_REAL" ] || { echo "Unsafe install destination: $PREFIX" >&2; exit 1; }
+if [ -e "$PREFIX" ] && [ ! -x "$PREFIX/SlideForge" ]; then
+  echo "Refusing to replace a directory that does not look like a SlideForge installation: $PREFIX" >&2
+  exit 1
+fi
+mkdir -p "$BIN_DIR" "$APPS_DIR"
 if [ "$HERE" != "$PREFIX" ]; then
   rm -rf "$PREFIX"
   mkdir -p "$PREFIX"

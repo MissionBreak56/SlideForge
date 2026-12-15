@@ -31,16 +31,17 @@ with tempfile.TemporaryDirectory() as tmp:
     exe.write_text("x")
     local_ai.resource_dir = lambda: root
     killed = []
-    local_ai.subprocess.run = lambda cmd, **k: killed.append(cmd) or types.SimpleNamespace(returncode=0)
+    original_terminate = local_ai._terminate_pid
+    local_ai._terminate_pid = lambda pid: killed.append(pid) or True
     try:
         assert local_ai._stop_owned_existing_server({"ProcessId": 5, "ExecutablePath": str(exe)})
-        assert killed, "taskkill deveria ser chamado"
+        assert killed, "o encerramento do processo deveria ser chamado"
         killed.clear()
         outsider = Path(tmp).parent / "outro" / "llama-server.exe"
         assert not local_ai._stop_owned_existing_server({"ProcessId": 6, "ExecutablePath": str(outsider)})
         assert not killed
     finally:
-        local_ai.subprocess.run = original_run
+        local_ai._terminate_pid = original_terminate
 
 # ---------- local_ai: contexto / modelo na verificação da linha de comando ----------
 info = {"CommandLine": r"C:\x\llama-server.exe --model C:\m\a.gguf --port 39391 --ctx-size 8192 --n-gpu-layers 0"}

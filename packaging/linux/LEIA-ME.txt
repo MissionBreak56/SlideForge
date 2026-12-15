@@ -1,0 +1,25 @@
+SlideForge para Linux (x86_64)
+================================
+
+Executar sem instalar:   ./SlideForge
+Instalar para o usuario: ./install.sh      (atalho no menu + comando "slideforge")
+Remover:                 ./uninstall.sh
+
+Requisitos
+- Linux x86_64 com glibc @GLIBC@ ou mais nova (versao exigida por ESTE pacote; veja com: ldd --version).
+  O pacote da pagina de Releases do GitHub e compilado no Ubuntu 22.04 e roda em distribuicoes
+  com glibc 2.35+ (Ubuntu 22.04+, Debian 12+, Fedora 36+).
+- Sessao grafica (X11 ou Wayland). Se a janela nao abrir, instale a biblioteca xcb do Qt:
+    Debian/Ubuntu:  sudo apt install libxcb-cursor0 libxkbcommon-x11-0
+    Fedora:         sudo dnf install xcb-util-cursor
+- Para acelerar com a GPU (opcional): driver Vulkan instalado
+    Debian/Ubuntu:  sudo apt install mesa-vulkan-drivers vulkan-tools
+  Em Configuracoes escolha "GPU (Vulkan)". Sem Vulkan o SlideForge usa a CPU.
+- Para guardar a chave de API de provedores online com seguranca: um chaveiro (GNOME Keyring/KWallet).
+  Sem chaveiro, a chave fica no arquivo de configuracoes.
+- Na primeira geracao local o modelo Qwen2.5-7B (~4,7 GB) e baixado para ~/.local/share/slideforge.
+  Voce pode apontar um arquivo .gguf proprio em Configuracoes.
+
+Dados
+- Projetos e configuracoes: ~/.slideforge
+- Modelo e log da IA local:  ~/.local/share/slideforge

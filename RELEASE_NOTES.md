@@ -1,26 +1,15 @@
-## SlideForge 2.2.0
+## SlideForge 2.3.0
 
-Release de robustez, segurança e organização do código.
+Primeira versão para **Linux** (x86_64), mantendo o Windows.
 
-### Correções
-- O encerramento de servidores `llama-server` órfãos não depende mais da pasta `Downloads\SlideForge`; vale para qualquer local de instalação.
-- `list_gpu_devices` juntava linhas com `\n` literal e podia esconder uma GPU Vulkan.
-- O aviso ao ativar a GPU mostrava `\n\n` literal no texto.
-- O indicador de backend (CPU/GPU/camadas) agora usa o estado estruturado do servidor, e não texto de progresso.
-- Constante única `GPU_MAX_LAYERS` no lugar do `28` repetido.
+### Linux
+- Pacote portátil `SlideForge-v2.3.0-linux-x64.tar.gz` (modo onedir, glibc 2.35+ quando compilado pelo workflow no Ubuntu 22.04) com `install.sh`/`uninstall.sh`, atalho no menu e ícone.
+- IA local com o runtime llama.cpp Linux (Vulkan para GPU, CPU como padrão); bibliotecas `.so` resolvidas automaticamente.
+- Dados em `~/.slideforge` (projetos/configurações) e `~/.local/share/slideforge` (modelo e log).
+- Detecção/encerramento de servidores `llama-server` órfãos via `/proc` e sinais POSIX.
+- Chave de API no chaveiro do sistema (Secret Service/KWallet) quando disponível.
+- Fonte da interface escolhida entre as instaladas (Segoe UI, Ubuntu, Noto Sans, Cantarell, DejaVu Sans).
+- Scripts: `BUILD_LINUX.sh`, `run_slideforge.sh` (a partir do código) e `tools_fetch_llama_linux.sh`.
+- CI e release no GitHub Actions agora também testam e empacotam no Ubuntu.
 
-### Segurança
-- Verificação de SHA-256 dos arquivos do modelo (hash publicado pelo Hugging Face); arquivo corrompido é removido.
-- A chave de API fica no Cofre de Credenciais do Windows (keyring), com migração automática da chave antiga em texto puro.
-- Texto vindo da web é tratado como dado não confiável no prompt (mitiga injeção de prompt).
-- Leitura de páginas só para endereços http(s) públicos, inclusive após redirecionamentos (bloqueia localhost/rede privada).
-
-### Novidades
-- Botão **Cancelar** durante a geração (slides já concluídos são preservados em arquivo de recuperação).
-- Contexto do llama.cpp configurável, modelo `.gguf` próprio opcional e pesquisa via SearXNG opcional (Configurações).
-- Rotação do log do `llama-server` (5 MB).
-
-### Organização
-- `main.py` dividido em `themes`, `storage`, `generation`, `pptx_export` e `textutils` (a interface continua em `main.py`).
-- Testes migrados para `pytest` (`tests/`), mais testes novos; CI no GitHub Actions; `ruff`.
-- Build único via `SlideForge.spec` (saída em `dist\SlideForge`); `requirements.lock`; licença MIT.
+Veja as mudanças da 2.2.0 em CHANGELOG.md.

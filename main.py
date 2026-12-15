@@ -26,6 +26,16 @@ from textutils import word_count
 from generation import generate_plan, regenerate_slide, GenerationCancelled
 from pptx_export import make_pptx
 
+def ui_font_family():
+    """Primeira fonte de interface disponível (Segoe UI no Windows; Ubuntu/Noto/DejaVu no Linux)."""
+    from PySide6.QtGui import QFontDatabase
+    available = set(QFontDatabase.families())
+    for name in ("Segoe UI", "Ubuntu", "Noto Sans", "Cantarell", "DejaVu Sans"):
+        if name in available:
+            return name
+    return "sans-serif"
+
+
 def qcolor(value):
     return QColor("#" + str(value).replace("#", ""))
 
@@ -852,7 +862,7 @@ class SettingsPage(QWidget):
             "1–4 camadas = teste conservador; 8 = divisão entre GPU e CPU; "
             "28 = tenta transferir todas as camadas Transformer para a GPU. "
             "Quanto maior o valor, maior o uso de VRAM. Se faltar memória, a inicialização "
-            "pode falhar. O restante do programa e a interface do Windows continuam separados "
+            "pode falhar. O restante do programa e a interface do sistema continuam separados "
             "da inferência. Zero camadas significa CPU. Depois de escolher o valor, clique em "
             "Salvar configurações; somente então ele será aplicado na próxima geração local."
         )
@@ -1391,7 +1401,7 @@ class Window(QMainWindow):
                 QFrame#EditorSide { background:#F8F9FC; border:1px solid #E4E8EF; border-radius:12px; }
                 QScrollArea { background:transparent; border:0; }
             """
-        self.setStyleSheet(stylesheet)
+        self.setStyleSheet(stylesheet.replace("'Segoe UI'", "'" + ui_font_family() + "'"))
         self.settings_page.theme_switch.blockSignals(True)
         self.settings_page.theme_switch.setChecked(dark)
         self.settings_page.theme_switch.blockSignals(False)
@@ -1582,6 +1592,7 @@ if __name__ == "__main__":
     app.setApplicationName("SlideForge")
     app.setOrganizationName("SlideForge")
     app.setWindowIcon(make_app_icon())
+    app.setDesktopFileName("slideforge")  # associa a janela ao slideforge.desktop (Linux)
 
     # Single-instance guard: a second launch asks the existing window to restore.
     instance_name = "SlideForge_MissionBreak56_SingleInstance"

@@ -1,6 +1,6 @@
 # SlideForge
 
-Aplicativo Windows para criar apresentações PowerPoint editáveis com IA local integrada e pesquisa na web.
+Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis com IA local integrada e pesquisa na web.
 
 ## Recursos
 - Geração estruturada de 3 a 24 slides de conteúdo, com notas do apresentador.
@@ -11,9 +11,9 @@ Aplicativo Windows para criar apresentações PowerPoint editáveis com IA local
 - Interface clara/escura, com interruptor em Configurações.
 - Inferência local por CPU ou GPU Vulkan via llama.cpp.
 - Offload GPU configurável de 1 a 28 camadas, com verificação dos argumentos reais do servidor.
-- Minimização para a bandeja do Windows.
+- Minimização para a bandeja do sistema.
 - Botão Cancelar na geração, contexto configurável, modelo GGUF próprio e pesquisa via SearXNG (opcionais).
-- Chave de API guardada no Cofre de Credenciais do Windows.
+- Chave de API guardada no Cofre de Credenciais do Windows (ou no chaveiro do sistema, no Linux).
 - Recuperação de títulos e focos repetidos entre blocos do roteiro.
 - Normalização de respostas em que o modelo retorna um único slide como objeto JSON.
 
@@ -25,9 +25,9 @@ O inventário de dispositivos Vulkan é feito em segundo plano somente quando Co
 Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge; o EXE depende dos arquivos ao lado dele.
 
 ## Requisitos de desenvolvimento
-- Windows 10/11 x64.
+- Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).
 - Python 3.11.
-- Runtime llama.cpp para Windows, com suporte Vulkan para aceleração GPU.
+- Runtime llama.cpp (Windows ou Linux), com suporte Vulkan para aceleração GPU.
 - Modelo Qwen2.5-7B-Instruct GGUF Q4_K_M. O aplicativo baixa o modelo para %LOCALAPPDATA%\SlideForge\models.
 
 ## Desenvolvimento
@@ -39,6 +39,18 @@ Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge\SlideForge.exe. Mantenh
 
 Para gerar a distribuição otimizada, execute BUILD_EXE.bat.
 
+## Linux
+Pacote pronto (release): extraia `SlideForge-vX.Y.Z-linux-x64.tar.gz`, entre na pasta e execute `./SlideForge` (ou `./install.sh` para criar o atalho no menu). Requer Linux x86_64 com glibc 2.35+ (pacotes compilados em outra máquina exigem a glibc dela; o `LEIA-ME.txt` do pacote informa a versão) e, se a janela não abrir, `libxcb-cursor0` (veja `LEIA-ME.txt` no pacote). A GPU usa Vulkan (`mesa-vulkan-drivers` ou o driver da fabricante); sem ela o app usa a CPU.
+
+A partir do código-fonte:
+
+```
+./run_slideforge.sh          # cria .venv-linux, baixa o runtime llama.cpp e abre o app
+./BUILD_LINUX.sh             # gera dist/SlideForge e o .tar.gz
+```
+
+`tools_fetch_llama_linux.sh [tag]` baixa o runtime llama.cpp (Vulkan, x64) para `runtime/llama`.
+
 ## Testes
 Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `ruff check .`.
 
@@ -47,7 +59,7 @@ Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `r
 - Os testes simulados não substituem uma geração completa com o modelo real.
 
 ## Release
-Envie uma tag `vX.Y.Z` (`git tag v2.2.0 && git push origin v2.2.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP na página de Releases.
+Envie uma tag `vX.Y.Z` (`git tag v2.3.0 && git push origin v2.3.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
 
 ## Licença
 MIT (veja `LICENSE`).

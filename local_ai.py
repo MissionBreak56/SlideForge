@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -24,6 +25,8 @@ MODEL_SIZES = {
 }
 MODEL_BASE = "https://huggingface.co/" + MODEL_REPO + "/resolve/main/"
 RUNTIME_RELATIVE = Path("runtime") / "llama"
+IS_WINDOWS = os.name == "nt"
+SERVER_NAME = "llama-server.exe" if IS_WINDOWS else "llama-server"
 GPU_MAX_LAYERS = 28          # camadas Transformer do Qwen2.5-7B
 DEFAULT_CTX_SIZE = 8192
 MIN_CTX_SIZE, MAX_CTX_SIZE = 2048, 32768
@@ -47,8 +50,12 @@ def resource_dir():
 
 
 def data_dir():
-    base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    path = base / APP_NAME
+    if IS_WINDOWS:
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+        path = base / APP_NAME
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        path = base / APP_NAME.lower()
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -221,13 +228,28 @@ def ensure_model(progress=None):
 
 
 def runtime_executable():
-    exe = resource_dir() / RUNTIME_RELATIVE / "llama-server.exe"
+    exe = resource_dir() / RUNTIME_RELATIVE / SERVER_NAME
     if not exe.is_file():
         raise RuntimeError(
             "O mecanismo de IA integrado não foi encontrado. Recompile o SlideForge "
-            "incluindo a pasta runtime\\llama."
+            "incluindo a pasta runtime/llama."
         )
+    if not IS_WINDOWS and not os.access(exe, os.X_OK):
+        try:
+            exe.chmod(exe.stat().st_mode | 0o111)
+        except OSError:
+            pass
     return exe
+
+
+def _runtime_env(exe):
+    """Ambiente do llama-server; no Linux as bibliotecas .so ficam ao lado do executável."""
+    env = os.environ.copy()
+    if not IS_WINDOWS:
+        folder = str(Path(exe).parent)
+        current = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = folder + (os.pathsep + current if current else "")
+    return env
 
 
 def _wait_ready(process, port=CPU_PORT, timeout=180):
@@ -293,6 +315,7 @@ def list_gpu_devices():
             errors="replace",
             timeout=15,
             creationflags=flags,
+            env=_runtime_env(exe),
         )
         output = (result.stdout or "") + "\n" + (result.stderr or "")
         devices = []
@@ -306,10 +329,41 @@ def list_gpu_devices():
 
 
 
+def _find_existing_server_posix(port):
+    """Varre /proc procurando um llama-server iniciado com --port <port>."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            parts = (entry / "cmdline").read_bytes().split(b"\0")
+            args = [p.decode("utf-8", "replace") for p in parts if p]
+            # args[0] é o binário; args[1] cobre o caso de wrappers/scripts interpretados.
+            named = next((a for a in args[:2] if Path(a).name == SERVER_NAME), None)
+            if named is None:
+                continue
+            command = " ".join(args)
+            match = re.search(r"--port(?:=|\s+)(\d+)", command)
+            if not match or int(match.group(1)) != int(port):
+                continue
+            executable = named
+            if not Path(named).is_absolute():
+                try:
+                    executable = os.readlink(entry / "exe")
+                except OSError:
+                    pass
+            return {"ProcessId": int(entry.name), "ExecutablePath": executable, "CommandLine": command}
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def _find_existing_server(port):
     """Read the actual command line of llama-server on a reserved SlideForge port."""
-    if os.name != "nt":
-        return None
+    if not IS_WINDOWS:
+        return _find_existing_server_posix(port)
 
     script = (
         "$p = Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | "
@@ -378,7 +432,7 @@ def _stop_owned_existing_server(info, progress=None):
     project_root = resource_dir().resolve()
     try:
         owned = (
-            executable.name.lower() == "llama-server.exe"
+            executable.name.lower() in ("llama-server.exe", "llama-server")
             and executable.resolve().is_relative_to(project_root)
         )
     except Exception:
@@ -388,21 +442,57 @@ def _stop_owned_existing_server(info, progress=None):
     if not owned or pid <= 0:
         return False
 
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if not _terminate_pid(pid):
+        return False
+    if progress:
+        progress("Encerrando o servidor antigo para aplicar o novo offload...")
+    return True
+
+
+def _pid_alive(pid):
+    """True se o processo existe e não é um zumbi (POSIX)."""
     try:
-        result = subprocess.run(
-            ["taskkill.exe", "/PID", str(pid), "/T", "/F"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            creationflags=flags,
-        )
-        if result.returncode != 0:
-            return False
-        if progress:
-            progress("Encerrando o servidor antigo para aplicar o novo offload...")
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
         return True
-    except Exception:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+        return stat.rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _terminate_pid(pid):
+    """Encerra um processo (e filhos no Windows). Retorna True se ele deixou de existir."""
+    if IS_WINDOWS:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            result = subprocess.run(
+                ["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                capture_output=True, text=True, timeout=10, creationflags=flags,
+            )
+            return result.returncode == 0
+        except Exception:
+            return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+        return True
+    except ProcessLookupError:
+        return True
+    except OSError:
         return False
 
 
@@ -554,16 +644,21 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
     ] + acceleration
 
     try:
-        creation_flags = (
-            getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-        )
+        popen_options = {}
+        if IS_WINDOWS:
+            popen_options["creationflags"] = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+            )
+        else:
+            popen_options["preexec_fn"] = lambda: os.nice(5)
         _SERVER = subprocess.Popen(
             command,
             cwd=str(exe.parent),
             stdout=log_handle,
             stderr=subprocess.STDOUT,
-            creationflags=creation_flags,
+            env=_runtime_env(exe),
+            **popen_options,
         )
         if _wait_ready(_SERVER, port=port):
             log_handle.close()

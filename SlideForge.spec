@@ -1,6 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Fonte única da compilação. Gere com: BUILD_EXE.bat  (ou: python -m PyInstaller --noconfirm --clean SlideForge.spec)
-# Saída: dist\SlideForge\SlideForge.exe (modo onedir)
+import sys
+# Fonte única da compilação (Windows e Linux).
+# Windows: BUILD_EXE.bat -> dist\SlideForge\SlideForge.exe
+# Linux:   ./BUILD_LINUX.sh -> dist/SlideForge/SlideForge (+ .tar.gz)
+# Ou direto: python -m PyInstaller --noconfirm --clean SlideForge.spec (modo onedir)
+
+if sys.platform == 'win32':
+    KEYRING_IMPORTS = ['keyring.backends.Windows', 'win32ctypes.core']
+else:
+    KEYRING_IMPORTS = ['keyring.backends.SecretService', 'keyring.backends.kwallet', 'secretstorage', 'jeepney']
 
 
 a = Analysis(
@@ -8,7 +16,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('runtime/llama', 'runtime/llama')],
-    hiddenimports=['keyring.backends.Windows', 'win32ctypes.core'],
+    hiddenimports=KEYRING_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

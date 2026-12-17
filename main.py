@@ -517,7 +517,7 @@ class CreatePage(QWidget):
         super().__init__()
         self.setObjectName("CreatePage")
         self.settings = settings
-        self.theme = "Editorial"
+        self.theme = settings.get("theme", "Editorial")
         root = QVBoxLayout(self)
         root.setContentsMargins(34, 28, 34, 28)
         root.setSpacing(16)
@@ -1642,6 +1642,7 @@ if __name__ == "__main__":
     app.setOrganizationName("SlideForge")
     app.setWindowIcon(make_app_icon())
     app.setDesktopFileName("slideforge")  # associa a janela ao slideforge.desktop (Linux)
+    storage.prune_unused_assets()  # remove imagens de projetos que não existem mais
 
     # Single-instance guard: a second launch asks the existing window to restore.
     instance_name = "SlideForge_MissionBreak56_SingleInstance"

@@ -2,3 +2,4 @@ PySide6-Essentials>=6.7,<7
 python-pptx>=1.0.2
 openai>=1.40,<2
 keyring>=24
+pillow>=10

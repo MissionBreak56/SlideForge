@@ -1,6 +1,7 @@
 """Configurações do usuário e armazenamento de projetos."""
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def load_settings():
                 )
             except OSError:
                 pass
-    settings.setdefault("theme", "Midnight")
+    settings.setdefault("theme", "Editorial")
     settings.setdefault("ui_theme", "light")
     settings.setdefault("inference_backend", "CPU")
     settings.setdefault("gpu_layers", 8)
@@ -154,3 +155,37 @@ def load_project(path):
     data.setdefault("theme", "Midnight")
     data.setdefault("research_status", "unknown")
     return data
+
+
+def prune_unused_assets(min_age_seconds=3600):
+    """Apaga imagens baixadas que nenhum projeto salvo referencia (e com mais de 1 hora).
+
+    Qualquer dúvida na leitura de um projeto cancela a limpeza, para nunca apagar imagem em uso.
+    """
+    removed = 0
+    try:
+        if not ASSETS_DIR.is_dir():
+            return 0
+        referenced = set()
+        if PROJECTS_DIR.is_dir():
+            for path in PROJECTS_DIR.glob("*.json"):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except Exception:
+                    return 0
+                for slide in data.get("slides", []) if isinstance(data, dict) else []:
+                    if isinstance(slide, dict) and slide.get("image_path"):
+                        referenced.add(str(Path(str(slide["image_path"]).strip()).resolve()).casefold())
+        now = time.time()
+        for file in ASSETS_DIR.iterdir():
+            if not file.is_file() or file.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
+                continue
+            if str(file.resolve()).casefold() in referenced:
+                continue
+            if now - file.stat().st_mtime < min_age_seconds:
+                continue
+            file.unlink(missing_ok=True)
+            removed += 1
+    except Exception:
+        return removed
+    return removed

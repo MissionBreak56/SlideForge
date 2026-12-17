@@ -2,6 +2,7 @@
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import quote, urlparse, parse_qs, urljoin
+from urllib.error import HTTPError
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 import ipaddress
 import json
@@ -294,6 +295,10 @@ def search_web(query, max_results=8, progress=None, searxng_url=None):
 
 
 
+class ImageServiceUnavailable(Exception):
+    """O serviço de imagens recusou a consulta (limite de uso ou indisponibilidade)."""
+
+
 def download_commons_image(query, destination, timeout=16):
     """Busca imagem CC0/PDM/CC BY no Openverse e salva uma cópia local creditada."""
     from io import BytesIO
@@ -327,6 +332,10 @@ def download_commons_image(query, destination, timeout=16):
         try:
             payload = json.loads(_get(endpoint, 1_500_000, timeout).decode("utf-8", "replace"))
             results = payload.get("results", [])
+        except HTTPError as exc:
+            if exc.code in (401, 403, 429, 503):
+                raise ImageServiceUnavailable(f"HTTP {exc.code}") from exc
+            continue
         except Exception:
             continue
         for item in results:

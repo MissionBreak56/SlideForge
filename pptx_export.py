@@ -16,9 +16,67 @@ LAYOUTS = {
     "image_right", "image_left", "banner", "three_columns",
     "four_cards", "text_focus", "split_text",
 }
-TITLE_FONT = "Hepta Slab ExtraBold"
-BODY_FONT = "Chivo"
-MONO_FONT = "Chivo Mono Medium"
+# Fontes presentes em qualquer instalação do Office (Windows e macOS); o PPTX não embute fontes,
+# então fontes raras seriam substituídas no computador de quem abrir o arquivo.
+TITLE_FONT = "Georgia"
+BODY_FONT = "Calibri"
+MONO_FONT = "Consolas"
+
+# Largura média de um caractere, em fração do corpo da fonte (texto em português, minúsculas e espaços).
+_CHAR_EM = {"Georgia": 0.56, "Calibri": 0.50, "Consolas": 0.55}
+
+
+def _line_count(text, width_in, size_pt, font, bold=False):
+    em = _CHAR_EM.get(font, 0.56) * (1.07 if bold else 1.0)
+    per_line = max(6, int(width_in * 72 / (size_pt * em)))
+    lines = 0
+    for paragraph in str(text).split("\n"):
+        lines += 1
+        used = 0
+        for word in paragraph.split():
+            need = len(word) + (1 if used else 0)
+            if used + need <= per_line:
+                used += need
+            else:
+                lines += max(1, -(-len(word) // per_line)) if used == 0 else 1
+                used = len(word) % per_line or min(len(word), per_line)
+    return lines
+
+
+def fit_text(value, width_in, height_in, size, min_size, font=BODY_FONT, bold=False,
+             margin=0.06, line_height=1.2):
+    """Escolhe o maior tamanho (até min_size) em que o texto cabe na caixa.
+
+    O autoajuste do PowerPoint só roda quando alguém edita a caixa; por isso o tamanho é
+    calculado aqui. Se nem no tamanho mínimo couber, o texto é encurtado em um limite de frase.
+    Retorna (texto, tamanho).
+    """
+    text = str(value or "").strip()
+    if not text:
+        return text, size
+    inner_w = max(0.3, width_in - 2 * margin)
+    inner_h = max(0.15, height_in - margin * 1.3)
+
+    def fits(candidate, pt):
+        return _line_count(candidate, inner_w, pt, font, bold) * pt * line_height / 72 <= inner_h
+
+    current = float(size)
+    while True:
+        if fits(text, current):
+            return text, current
+        if current - 0.5 < min_size:
+            break
+        current -= 0.5
+    words = text.split()
+    while len(words) > 4 and not fits(" ".join(words), min_size):
+        words.pop()
+    candidate = " ".join(words)
+    cut = max(candidate.rfind(". "), candidate.rfind("! "), candidate.rfind("? "))
+    if cut > len(candidate) * 0.6:
+        candidate = candidate[:cut + 1]
+    elif not candidate.endswith((".", "!", "?")):
+        candidate = candidate.rstrip(",;:- ") + "…"
+    return candidate, min_size
 
 
 def _load_pptx():
@@ -45,8 +103,10 @@ def ppt_color(value):
 
 
 def add_text(slide, x, y, w, h, value, size, color, bold=False,
-             align=None, valign=None, font=BODY_FONT, margin=0.06):
+             align=None, valign=None, font=BODY_FONT, margin=0.06, fit=None):
     _load_pptx()
+    if fit:
+        value, size = fit_text(value, w, h, size, fit, font, bold, margin)
     align = PP_ALIGN.LEFT if align is None else align
     valign = MSO_ANCHOR.MIDDLE if valign is None else valign
     shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
@@ -99,7 +159,7 @@ def add_kicker(slide, label, colors, x=0.55, y=0.30):
 def add_title(slide, title, colors, x=.55, y=.88, w=12.2, h=.9, size=34):
     return add_text(
         slide, x, y, w, h, title, size, ppt_color(colors["ink"]), True,
-        valign=MSO_ANCHOR.MIDDLE, font=TITLE_FONT, margin=.02
+        valign=MSO_ANCHOR.MIDDLE, font=TITLE_FONT, margin=.02, fit=max(18, size - 12)
     )
 
 
@@ -108,7 +168,7 @@ def add_lead(slide, lead, colors, x=.60, y=1.84, w=12.0, h=.72, size=17.5):
         return None
     return add_text(
         slide, x, y, w, h, lead, size, ppt_color(colors["ink"]),
-        valign=MSO_ANCHOR.TOP, font=BODY_FONT, margin=.02
+        valign=MSO_ANCHOR.TOP, font=BODY_FONT, margin=.02, fit=11
     )
 
 
@@ -135,7 +195,7 @@ def add_block(slide, block, x, y, w, h, colors, dark=False,
         add_text(
             slide, inset_x, top, inset_w, .43, heading, heading_size,
             ppt_color(colors["secondary"] if dark else colors["accent"]),
-            True, font=BODY_FONT, valign=MSO_ANCHOR.MIDDLE, margin=.01
+            True, font=BODY_FONT, valign=MSO_ANCHOR.MIDDLE, margin=.01, fit=10.5
         )
         body_y = top + .50
         body_h = max(.20, y + h - body_y - (.17 if panel else 0))
@@ -144,7 +204,7 @@ def add_block(slide, block, x, y, w, h, colors, dark=False,
         body_h = max(.20, y + h - body_y - (.12 if panel else 0))
     add_text(
         slide, inset_x, body_y, inset_w, body_h, text, body_size, color,
-        valign=MSO_ANCHOR.TOP, font=BODY_FONT, margin=.015
+        valign=MSO_ANCHOR.TOP, font=BODY_FONT, margin=.015, fit=9
     )
 
 
@@ -156,7 +216,7 @@ def add_takeaway(slide, value, colors, x=.55, y=6.34, w=12.2, h=.62, dark=True, 
     add_text(
         slide, x + .18, y + .07, w - .36, h - .14, value, size,
         ppt_color("FFFFFF" if dark else colors["ink"]), True,
-        valign=MSO_ANCHOR.MIDDLE, font=BODY_FONT, margin=.015
+        valign=MSO_ANCHOR.MIDDLE, font=BODY_FONT, margin=.015, fit=9.5
     )
 
 

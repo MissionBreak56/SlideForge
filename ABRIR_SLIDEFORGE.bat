@@ -1,10 +1,14 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "APP=%~dp0dist\SlideForge-2.5.0\SlideForge\SlideForge.exe"
+set "VER="
+for /f "tokens=2 delims==" %%a in ('findstr /b "__version__" version.py') do set VER=%%a
+set VER=%VER: =%
+set VER=%VER:"=%
+set "APP=%~dp0dist\SlideForge-%VER%\SlideForge\SlideForge.exe"
 
 if not exist "%APP%" (
-    echo O pacote SlideForge 2.5.0 nao foi encontrado.
+    echo O pacote SlideForge %VER% nao foi encontrado.
     echo Execute BUILD_EXE.bat para compilar a versao local.
     pause
     exit /b 1

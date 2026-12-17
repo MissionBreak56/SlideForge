@@ -2,11 +2,12 @@
 import json
 import math
 import re
+import time
 import uuid
 from datetime import datetime
 
 from local_ai import ensure_local_server
-from web_search import search_web, download_commons_image
+from web_search import search_web, download_commons_image, ImageServiceUnavailable
 from themes import THEMES, DEPTH_RULES
 import storage
 from storage import clean_name
@@ -135,6 +136,64 @@ def _normalize_text(value):
     return re.sub(r"\W+", " ", str(value or "").casefold()).strip()
 
 
+def _shorten(text, limit):
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(",;:- ")
+
+
+def _unique_outline_item(item, used_titles, used_focuses, position, topic):
+    """Devolve o slide do roteiro com título e foco inéditos, sem descartá-lo.
+
+    Usado quando a IA repete um título/foco já planejado: em vez de abortar a geração,
+    o slide é diferenciado pelo foco, pela seção ou por uma numeração de parte.
+    """
+    item = dict(item) if isinstance(item, dict) else {}
+    title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()
+    focus = re.sub(r"\s+", " ", str(item.get("focus") or "")).strip()
+    section = re.sub(r"\s+", " ", str(item.get("section") or "")).strip() or "Desenvolvimento"
+    if not title:
+        title = f"{_shorten(topic, 80)}: aspecto {position}"
+    if not focus:
+        focus = title
+    if _normalize_text(title) in used_titles:
+        options = []
+        if _normalize_text(focus) != _normalize_text(title):
+            options.append(f"{title}: {_shorten(focus, 60)}")
+        options.append(f"{title} ({_shorten(section, 40)})")
+        options.extend(f"{title} — parte {n}" for n in range(2, 40))
+        title = next((o for o in options if _normalize_text(o) not in used_titles), options[-1])
+    if _normalize_text(focus) in used_focuses:
+        base = f"{focus} (recorte específico: {_shorten(title, 60)})"
+        focus, n = base, 2
+        while _normalize_text(focus) in used_focuses:
+            focus = f"{base} — {n}"
+            n += 1
+    layout = str(item.get("layout", "")).strip().lower()
+    layout = LEGACY_LAYOUTS.get(layout, layout)
+    item.update({
+        "title": title[:140], "focus": focus[:300], "section": section[:80],
+        "layout": layout if layout in EDITORIAL_LAYOUTS else "image_right",
+    })
+    return item
+
+
+def _fallback_outline_item(topic, position, count, used_titles, used_focuses):
+    """Slide genérico usado só quando a IA não entrega nenhum slide utilizável para a posição."""
+    layouts = ("text_focus", "three_columns", "split_text", "four_cards")
+    item = {
+        "title": f"{_shorten(topic, 80)}: aspecto {position}",
+        "section": "Desenvolvimento",
+        "focus": (
+            f"Desenvolver mais um aspecto relevante de {_shorten(topic, 120)}, "
+            f"diferente dos slides anteriores (posição {position} de {count})."
+        ),
+        "layout": layouts[position % len(layouts)],
+    }
+    return _unique_outline_item(item, used_titles, used_focuses, position, topic)
+
+
 EDITORIAL_LAYOUTS = {
     "image_right", "image_left", "banner", "three_columns",
     "four_cards", "text_focus", "split_text",
@@ -229,6 +288,26 @@ def _repair_notes(slide, rule):
         template = _NOTE_TEMPLATES[index % len(_NOTE_TEMPLATES)]
         notes = (notes + " " + template.format(x=_lower_first(bullet)) + ".").strip()
     slide["notes"] = notes
+
+
+def _repair_lead(slide, rule, expected_item):
+    """Último recurso: estende uma abertura curta com o foco do slide e o início dos blocos."""
+    lead = re.sub(r"\s+", " ", str(slide.get("lead") or "")).strip()
+    if word_count(lead) >= rule["lead_min"]:
+        return lead
+    pieces = []
+    if lead:
+        pieces.append(lead if lead.endswith(_TERMINAL) else lead.rstrip(",;:") + ".")
+    focus = re.sub(r"\s+", " ", str(expected_item.get("focus") or "")).strip()
+    if focus and _normalize_text(focus) != _normalize_text(slide.get("title", "")):
+        pieces.append(f"Este slide trata de {_lower_first(focus)}.")
+    for block in slide.get("blocks", []):
+        if word_count(" ".join(pieces)) >= rule["lead_min"]:
+            break
+        first = re.split(r"(?<=[.!?])\s+", str(block.get("text", "")).strip())[0].strip()
+        if first:
+            pieces.append(first if first.endswith(_TERMINAL) else first.rstrip(",;:") + ".")
+    return " ".join(pieces)[:900]
 
 
 def _trim_bullet(text, limit):
@@ -347,7 +426,7 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
             minimum = rule["block_min"] if structured else max(2, rule["min"] - 2)
             maximum = rule["block_max"] if structured else rule["max"]
             limit = maximum if structured else rule["max"]
-            if final_attempt and size > maximum + 12:
+            if final_attempt and size > maximum + 4:
                 value = _trim_bullet(value, limit)
                 block["text"] = value
                 size = word_count(value)
@@ -355,7 +434,9 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
             if key in normalized_blocks:
                 errors.append(f"Slide {i}, bloco {j}: conteúdo repetido.")
             normalized_blocks.add(key)
-            if size < max(2, minimum - 2):
+            # Na última tentativa um bloco curto, porém útil, é preferível a perder o slide inteiro.
+            floor = 4 if final_attempt else max(2, minimum - 2)
+            if size < floor:
                 errors.append(f"Slide {i}, bloco {j}: curto ({size} palavras; mínimo {minimum}).")
             if size > maximum + 12:
                 errors.append(f"Slide {i}, bloco {j}: excessivamente longo ({size} palavras).")
@@ -375,12 +456,8 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
         slide["notes"] = slide["takeaway"]
         slide["image_query"] = re.sub(r"\s+", " ", str(slide.get("image_query") or "")).strip()[:180]
 
-        if final_attempt and not slide["lead"]:
-            first_block = blocks[0]["text"]
-            lead = first_block.split(". ", 1)[0].strip()
-            if not lead.endswith(_TERMINAL):
-                lead += "."
-            slide["lead"] = lead
+        if final_attempt:
+            slide["lead"] = _repair_lead(slide, rule, expected_item)
         if final_attempt:
             _repair_notes(slide, rule)
             slide["takeaway"] = slide["notes"]
@@ -450,7 +527,7 @@ def validate_citations(slides, source_count):
 
 def _recover_outline_chunk(client, model, outline_system, topic, audience,
                           presentation_type, count, start, end, already_planned,
-                          progress=None):
+                          progress=None, cancelled=None):
     """Recover a failed multi-slide outline block using focused one-slide requests."""
     recovered = []
 
@@ -491,7 +568,9 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
         )
 
         last_error = ""
+        responded = False
         for attempt in range(2):
+            _stop_if_cancelled(cancelled)
             if progress:
                 progress(
                     f"Recuperando roteiro: slide {position}/{count} "
@@ -513,27 +592,42 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
                     max_tokens=550,
                     temperature=0.22,
                 )
+                responded = True
                 issues = validate_outline(data, 1)
                 items = data.get("slides", []) if isinstance(data, dict) else []
-                if len(items) == 1 and isinstance(items[0], dict):
+                if len(items) == 1 and isinstance(items[0], dict) and not issues:
                     item = items[0]
-                    if not str(item.get("section", "")).strip():
-                        issues.append("seção ausente")
-                    if _normalize_text(item.get("title", "")) in used_titles:
-                        issues.append("título repetido em relação aos slides anteriores")
-                    if _normalize_text(item.get("focus", "")) in used_focuses:
-                        issues.append("foco repetido em relação aos slides anteriores")
-                if not issues:
-                    recovered.append(items[0])
-                    break
-                last_error = "; ".join(issues[:4])
+                    duplicated = (
+                        _normalize_text(item.get("title", "")) in used_titles
+                        or _normalize_text(item.get("focus", "")) in used_focuses
+                    )
+                    if duplicated and attempt == 0:
+                        last_error = "título ou foco repetido em relação aos slides anteriores"
+                    else:
+                        # Na última tentativa uma repetição é resolvida diferenciando o slide.
+                        recovered.append(
+                            _unique_outline_item(item, used_titles, used_focuses, position, topic)
+                        )
+                        break
+                else:
+                    last_error = "; ".join(issues[:4]) or "resposta sem exatamente um slide"
+            except ValueError as exc:
+                responded = True  # a IA respondeu, mas com conteúdo inválido
+                last_error = str(exc).replace("\n", " ")[:220]
             except Exception as exc:
                 last_error = str(exc).replace("\n", " ")[:220]
 
             if attempt == 1:
-                raise ValueError(
-                    f"Não foi possível recuperar o slide {position}/{count}: "
-                    f"{last_error or 'resposta inválida'}"
+                if not responded:
+                    # Falha de conexão/servidor: não adianta inventar o slide.
+                    raise ValueError(
+                        f"Não foi possível recuperar o slide {position}/{count}: "
+                        f"{last_error or 'sem resposta da IA'}"
+                    )
+                if progress:
+                    progress(f"Slide {position}/{count}: usando um roteiro genérico para continuar...")
+                recovered.append(
+                    _fallback_outline_item(topic, position, count, used_titles, used_focuses)
                 )
 
     return recovered
@@ -669,6 +763,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         chunk_outline = None
         chunk_errors = []
         last_failure = ""
+        best_items = []
+        chunk_meta = {}
         for attempt in range(3):
             _stop_if_cancelled(cancelled)
             attempt_prompt = chunk_prompt
@@ -698,6 +794,15 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                     max_tokens=chunk_tokens + 300 * attempt,
                     temperature=0.2 if attempt else 0.3,
                 )
+                returned_items = [
+                    entry for entry in (
+                        chunk_outline.get("slides", []) if isinstance(chunk_outline, dict) else []
+                    )
+                    if isinstance(entry, dict) and str(entry.get("title", "")).strip()
+                ] if isinstance(chunk_outline, dict) and isinstance(chunk_outline.get("slides"), list) else []
+                if len(returned_items) > len(best_items):
+                    best_items = returned_items
+                    chunk_meta = chunk_outline
                 chunk_errors = validate_outline(
                     {"slides": chunk_outline.get("slides", []) if isinstance(chunk_outline, dict) else []},
                     expected_chunk_count,
@@ -717,25 +822,50 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                 else 0
             )
             original_failure = last_failure or "; ".join(chunk_errors[:4]) or "estrutura incompleta"
-            try:
-                recovered_slides = _recover_outline_chunk(
-                    client, model, outline_system, topic, audience,
-                    presentation_type, count, start, end, outline_slides, progress
+            if progress:
+                progress(
+                    f"Ajustando o bloco {chunk_index}/{outline_total_chunks} do roteiro "
+                    f"({returned_count} de {expected_chunk_count} slides aproveitáveis)..."
                 )
-                chunk_outline = {"slides": recovered_slides}
-                chunk_errors = []
-                if progress:
+            used_titles = {_normalize_text(x.get("title", "")) for x in outline_slides if isinstance(x, dict)}
+            used_focuses = {_normalize_text(x.get("focus", "")) for x in outline_slides if isinstance(x, dict)}
+            kept = []
+            for item in best_items[:expected_chunk_count]:
+                unique = _unique_outline_item(item, used_titles, used_focuses, start + len(kept) + 1, topic)
+                used_titles.add(_normalize_text(unique["title"]))
+                used_focuses.add(_normalize_text(unique["focus"]))
+                kept.append(unique)
+            recovered_slides = []
+            if start + len(kept) < end:
+                try:
+                    recovered_slides = _recover_outline_chunk(
+                        client, model, outline_system, topic, audience,
+                        presentation_type, count, start + len(kept), end,
+                        list(outline_slides) + kept, progress, cancelled
+                    )
+                except GenerationCancelled:
+                    raise
+                except Exception as recovery_exc:
+                    raise ValueError(
+                        f"A IA não conseguiu completar o bloco {chunk_index}/{outline_total_chunks}: "
+                        f"foram retornados {returned_count} de {expected_chunk_count} slides após 3 tentativas. "
+                        f"Falha original: {original_failure}. "
+                        f"Falha na recuperação individual: {recovery_exc}"
+                    ) from recovery_exc
+            chunk_outline = {
+                "title": chunk_meta.get("title") if isinstance(chunk_meta, dict) else None,
+                "subtitle": chunk_meta.get("subtitle") if isinstance(chunk_meta, dict) else None,
+                "slides": kept + recovered_slides,
+            }
+            chunk_errors = []
+            if progress:
+                if kept:
+                    progress(f"Roteiro ajustado: bloco {chunk_index}/{outline_total_chunks} concluído.")
+                else:
                     progress(
                         f"Roteiro recuperado: bloco {chunk_index}/{outline_total_chunks} "
                         "reconstruído slide por slide."
                     )
-            except Exception as recovery_exc:
-                raise ValueError(
-                    f"A IA não conseguiu completar o bloco {chunk_index}/{outline_total_chunks}: "
-                    f"foram retornados {returned_count} de {expected_chunk_count} slides após 3 tentativas. "
-                    f"Falha original: {original_failure}. "
-                    f"Falha na recuperação individual: {recovery_exc}"
-                ) from recovery_exc
 
         if chunk_index == 1 and isinstance(chunk_outline, dict):
             outline_title = str(chunk_outline.get("title") or topic).strip()[:120]
@@ -765,15 +895,11 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             replacement_items = _recover_outline_chunk(
                 client, model, outline_system, topic, audience,
                 presentation_type, count, zero_index, zero_index + 1,
-                repaired_outline, progress
+                repaired_outline, progress, cancelled
             )
-            item = replacement_items[0]
-            replacement_title = _normalize_text(item.get("title", ""))
-            replacement_focus = _normalize_text(item.get("focus", ""))
-            if not replacement_title or not replacement_focus or replacement_title in used_titles or replacement_focus in used_focuses:
-                raise ValueError(
-                    f"A IA não conseguiu corrigir os títulos/focos repetidos do slide {zero_index + 1}."
-                )
+            item = _unique_outline_item(
+                replacement_items[0], used_titles, used_focuses, zero_index + 1, topic
+            )
         repaired_outline.append(item)
     outline_slides = repaired_outline
 
@@ -783,6 +909,17 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         "slides": outline_slides,
     }
     last_outline_errors = validate_outline(outline, count)
+    if last_outline_errors and len(outline_slides) == count:
+        # Último ajuste automático antes de desistir: diferencia o que ainda estiver repetido.
+        used_titles, used_focuses, adjusted = set(), set(), []
+        for position, entry in enumerate(outline_slides, 1):
+            unique = _unique_outline_item(entry, used_titles, used_focuses, position, topic)
+            used_titles.add(_normalize_text(unique["title"]))
+            used_focuses.add(_normalize_text(unique["focus"]))
+            adjusted.append(unique)
+        outline_slides = adjusted
+        outline["slides"] = adjusted
+        last_outline_errors = validate_outline(outline, count)
     if last_outline_errors:
         raise ValueError(
             "A IA montou blocos com títulos ou focos repetidos:\n- "
@@ -996,14 +1133,23 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             if slide.get("image_query")
             and slide.get("layout") in {"image_right", "image_left", "banner"}
         ]
+        image_deadline = time.monotonic() + 75  # orçamento total para buscar imagens
         for index, slide in image_candidates[:10]:
             _stop_if_cancelled(cancelled, plan, checkpoint_path)
+            if time.monotonic() > image_deadline:
+                if progress:
+                    progress("Tempo de busca de imagens esgotado; seguindo sem as demais imagens.")
+                break
             if progress:
                 progress(f"Buscando imagem de licença aberta: slide {index}/{len(plan['slides'])}...")
             filename = f"{clean_name(topic)}-{index}-{uuid.uuid4().hex[:8]}.jpg"
             destination = storage.ASSETS_DIR / filename
             try:
-                image = download_commons_image(slide["image_query"], destination)
+                image = download_commons_image(slide["image_query"], destination, timeout=10)
+            except ImageServiceUnavailable:
+                if progress:
+                    progress("O serviço de imagens recusou novas buscas; seguindo sem as demais imagens.")
+                break
             except Exception:
                 image = None
             if not image or image.get("title") in used_image_titles:

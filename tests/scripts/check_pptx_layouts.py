@@ -10,7 +10,7 @@ bullet_texts = [
     "Quarto conteúdo detalhado para esta apresentação.",
     "Quinto conteúdo detalhado para esta apresentação.",
 ]
-for layout in ("cards", "comparison", "process", "standard"):
+for layout in ("four_cards", "split_text", "three_columns", "image_right", "image_left", "banner", "text_focus"):
     with tempfile.TemporaryDirectory() as temp_dir:
         target = Path(temp_dir) / f"{layout}.pptx"
         plan = {

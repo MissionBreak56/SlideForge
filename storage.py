@@ -8,6 +8,7 @@ APP_NAME = "SlideForge"
 APP_DIR = Path.home() / ".slideforge"
 SETTINGS = APP_DIR / "settings.json"
 PROJECTS_DIR = APP_DIR / "projects"
+ASSETS_DIR = APP_DIR / "assets"
 
 
 KEY_SERVICE = "SlideForge"

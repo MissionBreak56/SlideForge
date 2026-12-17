@@ -55,7 +55,7 @@ assert generation.validate_slide_batch(data, EXPECTED, "Aprofundado", final_atte
 # --- reparos estruturais (sempre aplicados)
 data = slide(title="Saude da crianca (título diferente)", layout="grid-fantasia")
 generation.validate_slide_batch(data, EXPECTED, "Aprofundado")
-assert data["slides"][0]["title"] == "Saúde da criança" and data["slides"][0]["layout"] == "standard"
+assert data["slides"][0]["title"] == "Saúde da criança" and data["slides"][0]["layout"] == "image_right"
 
 data = slide(bullets="• A vacinação protege contra doenças graves.\n• O sono ajuda na aprendizagem diária.\n"
                      "• A alimentação equilibrada sustenta o crescimento.\n• A higiene reduz infecções comuns.")
@@ -74,6 +74,69 @@ assert any("longo" in e for e in generation.validate_slide_batch(data, EXPECTED,
 data = slide(bullets=[long_bullet] + slide()["slides"][0]["bullets"][1:4])
 assert generation.validate_slide_batch(data, EXPECTED, "Aprofundado", final_attempt=True) == []
 assert word_count(data["slides"][0]["bullets"][0]) <= 44
+
+# --- formato editorial novo: abertura, parágrafos com subtítulos e fechamento
+editorial = {
+    "slides": [{
+        "title": "Saúde da criança",
+        "layout": "image_right",
+        "lead": (
+            "A promoção da saúde infantil depende de ações contínuas que consideram "
+            "o desenvolvimento físico, emocional e social desde os primeiros anos."
+        ),
+        "blocks": [
+            {
+                "heading": "Acompanhamento regular",
+                "text": (
+                    "As consultas periódicas permitem observar crescimento, desenvolvimento e "
+                    "mudanças importantes, identificando precocemente situações que exigem atenção."
+                ),
+            },
+            {
+                "heading": "Prevenção de doenças",
+                "text": (
+                    "A vacinação reduz o risco de infecções graves e protege também pessoas "
+                    "vulneráveis por meio da diminuição da circulação de agentes infecciosos."
+                ),
+            },
+            {
+                "heading": "Alimentação adequada",
+                "text": (
+                    "Uma alimentação variada fornece energia e nutrientes essenciais, apoiando "
+                    "a formação de tecidos, o funcionamento do organismo e a aprendizagem."
+                ),
+            },
+            {
+                "heading": "Sono e rotina",
+                "text": (
+                    "O sono suficiente contribui para a memória, a regulação emocional e a "
+                    "recuperação física, enquanto rotinas previsíveis favorecem o bem-estar."
+                ),
+            },
+        ],
+        "takeaway": (
+            "Os cuidados precisam funcionar em conjunto. "
+            "A prevenção é mais eficaz quando acompanha a criança ao longo do tempo."
+        ),
+        "image_query": "criança consulta pediatria vacinação",
+    }]
+}
+assert generation.validate_slide_batch(editorial, EXPECTED, "Detalhado") == []
+assert len(editorial["slides"][0]["blocks"]) == 4
+assert editorial["slides"][0]["bullets"] == [
+    block["text"] for block in editorial["slides"][0]["blocks"]
+]
+assert editorial["slides"][0]["notes"] == editorial["slides"][0]["takeaway"]
+
+# A structured slide must not pass with a context line shorter than the configured minimum.
+short_lead = slide()["slides"][0]
+short_lead.update({
+    "lead": "A saúde infantil exige atenção constante.",
+    "blocks": editorial["slides"][0]["blocks"],
+    "takeaway": editorial["slides"][0]["takeaway"],
+})
+errors = generation.validate_slide_batch({"slides": [short_lead]}, EXPECTED, "Detalhado")
+assert any("abertura curta" in error for error in errors), errors
 
 # --- referências [n] inexistentes são removidas
 data = slide(notes="Veja a fonte [1] e também a fonte [9] para detalhes sobre o tema em sala. " * 3)

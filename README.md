@@ -3,7 +3,9 @@
 Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis com IA local integrada e pesquisa na web.
 
 ## Recursos
-- Geração estruturada de 3 a 24 slides de conteúdo, com notas do apresentador.
+- Geração estruturada de 3 a 24 slides em padrão editorial: abertura contextual, blocos explicativos com subtítulos e mensagem final.
+- Sete composições visuais variáveis: imagens laterais, banner, três colunas, quatro cartões, foco textual e duas perspectivas.
+- Imagens de licença aberta consultadas no Openverse, com atribuição e links de origem/licença no PowerPoint.
 - Dez temas visuais para PowerPoint.
 - Três níveis de profundidade: Equilibrado, Detalhado e Aprofundado.
 - Pesquisa na internet com links de referência.
@@ -22,7 +24,7 @@ A distribuição é compilada em modo onedir. O executável abre diretamente, se
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge; o EXE depende dos arquivos ao lado dele.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.5.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.5.0\SlideForge; o EXE depende dos arquivos internos.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).

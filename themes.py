@@ -7,9 +7,9 @@ THEMES = {
         "cover_soft": "263653"
     },
     "Editorial": {
-        "bg": "F7F4EF", "ink": "292B32", "accent": "B65045", "secondary": "D7A45B",
-        "card": "FFFFFF", "muted": "79746E", "line": "E8E0D5", "cover": "28252B",
-        "cover_soft": "4A3438"
+        "bg": "F4F1EC", "ink": "1A1413", "accent": "352C2B", "secondary": "B98762",
+        "card": "FFFFFF", "muted": "766D69", "line": "E3DAD4", "cover": "352C2B",
+        "cover_soft": "5A4540"
     },
     "Aurora": {
         "bg": "F1F8F8", "ink": "15343A", "accent": "0D9488", "secondary": "6574CD",
@@ -53,21 +53,24 @@ THEMES = {
     },
 }
 DEPTH_RULES = {
-    # Calibrated for the integrated 7B model: concise, readable slide text is
-    # paired with progressively richer presenter notes at higher depths.
+    # Calibrated for the integrated 7B model: concise topics are paired with
+    # progressively richer explanatory text displayed directly on each slide.
     "Equilibrado": {
         "bullets": 3, "min": 3, "max": 26, "target": "8 a 16 palavras",
         "notes": "pelo menos 8 palavras em 1 frase completa",
         "notes_min_words": 8, "notes_min_sentences": 1,
+        "block_min": 12, "block_max": 30, "lead_min": 12,
     },
     "Detalhado": {
         "bullets": 4, "min": 4, "max": 36, "target": "10 a 20 palavras",
         "notes": "pelo menos 18 palavras em 2 frases completas",
         "notes_min_words": 18, "notes_min_sentences": 2,
+        "block_min": 16, "block_max": 42, "lead_min": 14,
     },
     "Aprofundado": {
         "bullets": 4, "min": 5, "max": 44, "target": "12 a 24 palavras",
         "notes": "pelo menos 30 palavras em 3 frases completas",
         "notes_min_words": 30, "notes_min_sentences": 3,
+        "block_min": 20, "block_max": 50, "lead_min": 18,
     },
 }

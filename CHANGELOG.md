@@ -1,3 +1,22 @@
+## SlideForge 2.5.0
+
+### Novo padrão editorial para apresentações
+- A geração passou a produzir abertura contextual, blocos explicativos com subtítulos e mensagem final, em vez de uma lista de tópicos soltos acompanhada de notas.
+- Sete composições editoriais variam a distribuição: imagem à direita, imagem à esquerda, banner panorâmico, três colunas, quatro cartões, foco textual e duas perspectivas.
+- Os layouts são escolhidos no roteiro e variam conforme o assunto. O exportador preserva os blocos e ajusta a composição quando uma imagem ou espaço não está disponível.
+- A busca de imagens usa o Openverse e aceita somente licenças CC0, Public Domain Mark, CC BY e CC BY-SA, com atribuição de autoria, licença e links clicáveis no slide.
+- O editor agora permite revisar a abertura, os blocos explicativos e o fechamento de cada slide.
+- Projetos antigos com tópicos e notas continuam compatíveis com a nova exportação.
+
+## SlideForge 2.4.0
+
+### Novidade: explicações diretamente nos slides
+- O texto complementar antes armazenado nas notas do apresentador agora aparece no próprio slide, em um painel visual chamado **Entenda melhor**.
+- Os quatro layouts de conteúdo foram reorganizados para reservar espaço à explicação sem sobrepor os tópicos nem o rodapé.
+- O editor agora identifica esse campo como **Explicação exibida no slide**, deixando claro que o texto será visível na apresentação.
+- A geração foi ajustada para produzir explicações didáticas, com contexto e exemplos, em vez de instruções destinadas apenas à fala do apresentador.
+- O texto não é mais exportado para a área oculta de notas do PowerPoint.
+
 ## SlideForge 2.3.1
 
 Correção do erro "A IA não conseguiu concluir o bloco N/M após 3 tentativas: ... notas precisam conter pelo menos 3 frases completas".

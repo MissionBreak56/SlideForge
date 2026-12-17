@@ -289,3 +289,113 @@ def search_web(query, max_results=8, progress=None, searxng_url=None):
             source["kind"] = "Trecho da página"
             fetched += 1
     return results[:max_results]
+
+
+
+
+
+def download_commons_image(query, destination, timeout=16):
+    """Busca imagem CC0/PDM/CC BY no Openverse e salva uma cópia local creditada."""
+    from io import BytesIO
+    from pathlib import Path
+    from PIL import Image
+
+    query = re.sub(r"\s+", " ", str(query or "")).strip()[:180]
+    if not query:
+        return None
+
+    words = re.findall(r"[\wÀ-ÿ'-]+", query.casefold())
+    query_terms = {word for word in words if len(word) >= 4}
+    candidates = [query]
+    for index in range(1, max(1, len(words) - 1)):
+        pair = " ".join(words[index:index + 2]).strip()
+        if len(pair) > 3 and pair.casefold() not in {item.casefold() for item in candidates}:
+            candidates.append(pair)
+    if len(words) >= 2:
+        tail = " ".join(words[-2:])
+        if tail.casefold() not in {item.casefold() for item in candidates}:
+            candidates.append(tail)
+    candidates = candidates[:4]
+
+    ranked = {}
+    for candidate in candidates:
+        endpoint = (
+            "https://api.openverse.org/v1/images/?q=" + quote(candidate)
+            + "&license=cc0,pdm,by,by-sa&license_type=commercial"
+            + "&filter_dead=true&page_size=10"
+        )
+        try:
+            payload = json.loads(_get(endpoint, 1_500_000, timeout).decode("utf-8", "replace"))
+            results = payload.get("results", [])
+        except Exception:
+            continue
+        for item in results:
+            identifier = str(item.get("id", ""))
+            title = _plain(item.get("title", "")).casefold()
+            tags = " ".join(
+                str(tag.get("name", "")) for tag in item.get("tags", [])
+                if isinstance(tag, dict)
+            ).casefold()
+            searchable = " ".join([title, tags])
+            tokens = set(re.findall(r"[\wÀ-ÿ'-]+", searchable))
+            score = len(query_terms.intersection(tokens))
+            # The search result must match multiple concrete words from the
+            # original AI query; a loose synonym hit alone is not sufficient.
+            if len(query_terms) >= 3 and score < 2:
+                continue
+            if len(query_terms) < 3 and score < 1:
+                continue
+            previous = ranked.get(identifier)
+            if previous is None or score > previous[0]:
+                ranked[identifier] = (score, item, candidate)
+
+    ordered = sorted(ranked.values(), key=lambda entry: (
+        -entry[0],
+        -int(entry[1].get("width", 0) or 0) * int(entry[1].get("height", 0) or 0),
+    ))
+    for score, item, candidate in ordered:
+        width = int(item.get("width", 0) or 0)
+        height = int(item.get("height", 0) or 0)
+        if width < 500 or height < 300 or width * height > 80_000_000:
+            continue
+        license_code = str(item.get("license", "")).lower()
+        if license_code not in {"cc0", "pdm", "by", "by-sa"}:
+            continue
+        image_url = item.get("thumbnail") or item.get("url")
+        if not image_url or not is_public_url(image_url):
+            continue
+        try:
+            image_data = _get(image_url, 10_000_000, timeout)
+            if not image_data:
+                continue
+            image = Image.open(BytesIO(image_data))
+            image.verify()
+            image = Image.open(BytesIO(image_data)).convert("RGB")
+            if image.width < 320 or image.height < 180:
+                continue
+            target = Path(destination)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+            image.save(target, "JPEG", quality=88, optimize=True)
+            license_labels = {
+                "cc0": "CC0",
+                "pdm": "Public Domain Mark",
+                "by": "CC BY",
+                "by-sa": "CC BY-SA",
+            }
+            license_name = license_labels[license_code]
+            version = str(item.get("license_version") or "").strip()
+            if version:
+                license_name += " " + version
+            return {
+                "path": str(target),
+                "title": _plain(item.get("title", ""))[:240],
+                "author": _plain(item.get("creator", ""))[:240],
+                "license": license_name[:100],
+                "license_url": str(item.get("license_url", ""))[:500],
+                "source_url": str(item.get("foreign_landing_url") or item.get("detail_url") or ""),
+                "query": candidate,
+            }
+        except Exception:
+            continue
+    return None

@@ -1,11 +1,25 @@
-"""Exportação de apresentações para PowerPoint (.pptx)."""
+"""Exportação PowerPoint com composições editoriais, parágrafos e imagens creditadas."""
 from pathlib import Path
 
 from themes import THEMES
-from textutils import word_count
 
 Presentation = Inches = Pt = RGBColor = MSO_SHAPE = None
 PP_ALIGN = MSO_ANCHOR = MSO_AUTO_SIZE = None
+
+LEGACY_LAYOUTS = {
+    "standard": "image_right",
+    "cards": "four_cards",
+    "comparison": "split_text",
+    "process": "three_columns",
+}
+LAYOUTS = {
+    "image_right", "image_left", "banner", "three_columns",
+    "four_cards", "text_focus", "split_text",
+}
+TITLE_FONT = "Hepta Slab ExtraBold"
+BODY_FONT = "Chivo"
+MONO_FONT = "Chivo Mono Medium"
+
 
 def _load_pptx():
     global Presentation, Inches, Pt, RGBColor, MSO_SHAPE
@@ -18,228 +32,539 @@ def _load_pptx():
     from pptx.enum.shapes import MSO_SHAPE as _MSO_SHAPE
     from pptx.enum.text import PP_ALIGN as _PP_ALIGN, MSO_ANCHOR as _MSO_ANCHOR
     from pptx.enum.text import MSO_AUTO_SIZE as _MSO_AUTO_SIZE
+
     Presentation, Inches, Pt, RGBColor = _Presentation, _Inches, _Pt, _RGBColor
     MSO_SHAPE, PP_ALIGN, MSO_ANCHOR = _MSO_SHAPE, _PP_ALIGN, _MSO_ANCHOR
     MSO_AUTO_SIZE = _MSO_AUTO_SIZE
+
 
 def ppt_color(value):
     _load_pptx()
     value = str(value).replace("#", "")
     return RGBColor(int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
 
+
 def add_text(slide, x, y, w, h, value, size, color, bold=False,
-             align=None, valign=None, font="Aptos"):
+             align=None, valign=None, font=BODY_FONT, margin=0.06):
     _load_pptx()
-    if align is None:
-        align = PP_ALIGN.LEFT
-    if valign is None:
-        valign = MSO_ANCHOR.MIDDLE
+    align = PP_ALIGN.LEFT if align is None else align
+    valign = MSO_ANCHOR.MIDDLE if valign is None else valign
     shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
     tf = shape.text_frame
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    tf.margin_left = Inches(.08)
-    tf.margin_right = Inches(.08)
-    tf.margin_top = Inches(.04)
-    tf.margin_bottom = Inches(.04)
+    tf.margin_left = Inches(margin)
+    tf.margin_right = Inches(margin)
+    tf.margin_top = Inches(margin * 0.65)
+    tf.margin_bottom = Inches(margin * 0.65)
     tf.vertical_anchor = valign
-    p = tf.paragraphs[0]
-    p.text = str(value)
-    p.alignment = align
-    p.font.name = font
-    p.font.size = Pt(size)
-    p.font.bold = bold
-    p.font.color.rgb = color
+    paragraph = tf.paragraphs[0]
+    paragraph.text = str(value or "")
+    paragraph.alignment = align
+    paragraph.font.name = font
+    paragraph.font.size = Pt(size)
+    paragraph.font.bold = bold
+    paragraph.font.color.rgb = color
     return shape
 
-def add_brand_mark(slide, x, y, size, colors):
-    for i, (dx, dy, width, height, key) in enumerate([
-        (0, .12, .56, .62, "accent"), (.22, 0, .56, .62, "secondary"),
-        (.44, .20, .56, .62, "accent")
-    ]):
-        shape = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            Inches(x + size * dx), Inches(y + size * dy),
-            Inches(size * width), Inches(size * height)
-        )
-        shape.fill.solid()
-        shape.fill.fore_color.rgb = ppt_color(colors[key])
-        shape.line.fill.background()
 
-def add_card(slide, x, y, w, h, value, index, colors, size=14):
-    card = slide.shapes.add_shape(
-        MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h)
+def add_panel(slide, x, y, w, h, colors, dark=False, radius=True):
+    shape_type = MSO_SHAPE.ROUNDED_RECTANGLE if radius else MSO_SHAPE.RECTANGLE
+    panel = slide.shapes.add_shape(
+        shape_type, Inches(x), Inches(y), Inches(w), Inches(h)
     )
-    card.fill.solid()
-    card.fill.fore_color.rgb = ppt_color(colors["card"])
-    card.line.color.rgb = ppt_color(colors["line"])
-    stripe = slide.shapes.add_shape(
-        MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x + .15), Inches(y + .18),
-        Inches(.075), Inches(h - .36)
+    panel.fill.solid()
+    panel.fill.fore_color.rgb = ppt_color(colors["cover"] if dark else colors["card"])
+    panel.line.color.rgb = ppt_color(colors["cover"] if dark else colors["line"])
+    if dark:
+        panel.line.fill.background()
+    return panel
+
+
+def add_kicker(slide, label, colors, x=0.55, y=0.30):
+    width = min(4.8, max(2.0, 0.13 * len(str(label)) + 0.55))
+    tag = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(width), Inches(.43)
     )
-    stripe.fill.solid()
-    stripe.fill.fore_color.rgb = ppt_color(colors["accent"] if index % 2 == 0 else colors["secondary"])
-    stripe.line.fill.background()
-    count = word_count(value)
-    font_size = max(11.4, size - max(0, count - 30) * .10)
-    add_text(slide, x + .34, y + .13, w - .5, h - .26, value, font_size,
-             ppt_color(colors["ink"]), valign=MSO_ANCHOR.MIDDLE)
+    tag.fill.solid()
+    tag.fill.fore_color.rgb = ppt_color(colors["cover"])
+    tag.line.fill.background()
+    add_text(
+        slide, x + .17, y + .03, width - .32, .34,
+        str(label).upper()[:42], 9.2, ppt_color("F4F7FA"), True,
+        font=MONO_FONT, margin=.01
+    )
+
+
+def add_title(slide, title, colors, x=.55, y=.88, w=12.2, h=.9, size=34):
+    return add_text(
+        slide, x, y, w, h, title, size, ppt_color(colors["ink"]), True,
+        valign=MSO_ANCHOR.MIDDLE, font=TITLE_FONT, margin=.02
+    )
+
+
+def add_lead(slide, lead, colors, x=.60, y=1.84, w=12.0, h=.72, size=17.5):
+    if not str(lead or "").strip():
+        return None
+    return add_text(
+        slide, x, y, w, h, lead, size, ppt_color(colors["ink"]),
+        valign=MSO_ANCHOR.TOP, font=BODY_FONT, margin=.02
+    )
+
+
+def add_block(slide, block, x, y, w, h, colors, dark=False,
+              heading_size=19, body_size=15.5, panel=True, index=0):
+    heading = str(block.get("heading", "") or "").strip()
+    text = str(block.get("text", "") or "").strip()
+    if panel:
+        add_panel(slide, x, y, w, h, colors, dark=dark)
+        stripe = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE, Inches(x), Inches(y + .18),
+            Inches(.055), Inches(max(.15, h - .36))
+        )
+        stripe.fill.solid()
+        stripe.fill.fore_color.rgb = ppt_color(colors["secondary"] if index % 2 else colors["accent"])
+        stripe.line.fill.background()
+        inset_x = x + .22
+        inset_w = w - .42
+        top = y + .17
+    else:
+        inset_x, inset_w, top = x, w, y
+    color = ppt_color("FFFFFF" if dark else colors["ink"])
+    if heading:
+        add_text(
+            slide, inset_x, top, inset_w, .43, heading, heading_size,
+            ppt_color(colors["secondary"] if dark else colors["accent"]),
+            True, font=BODY_FONT, valign=MSO_ANCHOR.MIDDLE, margin=.01
+        )
+        body_y = top + .50
+        body_h = max(.20, y + h - body_y - (.17 if panel else 0))
+    else:
+        body_y = top
+        body_h = max(.20, y + h - body_y - (.12 if panel else 0))
+    add_text(
+        slide, inset_x, body_y, inset_w, body_h, text, body_size, color,
+        valign=MSO_ANCHOR.TOP, font=BODY_FONT, margin=.015
+    )
+
+
+def add_takeaway(slide, value, colors, x=.55, y=6.34, w=12.2, h=.62, dark=True, size=15.5):
+    value = str(value or "").strip()
+    if not value:
+        return
+    add_panel(slide, x, y, w, h, colors, dark=dark, radius=False)
+    add_text(
+        slide, x + .18, y + .07, w - .36, h - .14, value, size,
+        ppt_color("FFFFFF" if dark else colors["ink"]), True,
+        valign=MSO_ANCHOR.MIDDLE, font=BODY_FONT, margin=.015
+    )
+
+
+def add_picture_cover(slide, image_path, x, y, w, h):
+    path = Path(str(image_path or ""))
+    if not path.is_file():
+        return None
+    _load_pptx()
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image_ratio = image.width / max(1, image.height)
+        target_ratio = w / h
+        picture = slide.shapes.add_picture(str(path), Inches(x), Inches(y),
+                                           width=Inches(w), height=Inches(h))
+        if image_ratio > target_ratio:
+            visible = target_ratio / image_ratio
+            crop = (1 - visible) / 2
+            picture.crop_left = crop
+            picture.crop_right = crop
+        else:
+            visible = image_ratio / target_ratio
+            crop = (1 - visible) / 2
+            picture.crop_top = crop
+            picture.crop_bottom = crop
+        return picture
+    except Exception:
+        return None
+
+
+def add_image_credit(slide, credit, x, y, w, colors):
+    if not isinstance(credit, dict):
+        return
+    title = str(credit.get("title", "")).strip()
+    author = str(credit.get("author", "")).strip()
+    license_name = str(credit.get("license", "")).strip()
+    source_url = str(credit.get("source_url", "")).strip()
+    parts = [part for part in (title, author, license_name) if part]
+    if not parts:
+        return
+    shape = add_text(
+        slide, x, y, w, .20, "", 6.7, ppt_color(colors["muted"]),
+        valign=MSO_ANCHOR.MIDDLE, font=BODY_FONT, margin=0
+    )
+    paragraph = shape.text_frame.paragraphs[0]
+    paragraph.clear()
+    source_text = "Imagem: " + " · ".join(part for part in (title, author) if part)
+    source_run = paragraph.add_run()
+    source_run.text = source_text[:170]
+    source_run.font.name = BODY_FONT
+    source_run.font.size = Pt(6.7)
+    source_run.font.color.rgb = ppt_color(colors["muted"])
+    if source_url:
+        source_run.hyperlink.address = source_url
+    if license_name:
+        license_run = paragraph.add_run()
+        license_run.text = " · licença " + license_name
+        license_run.font.name = BODY_FONT
+        license_run.font.size = Pt(6.7)
+        license_run.font.color.rgb = ppt_color(colors["muted"])
+        if credit.get("license_url"):
+            license_run.hyperlink.address = str(credit["license_url"])
+
 
 def add_footer(slide, index, colors):
-    add_text(slide, .70, 7.12, 9.8, .18, "SLIDEFORGE  •  APRESENTAÇÕES COM IA",
-             8, ppt_color(colors["muted"]), True)
-    add_text(slide, 12.05, 7.04, .52, .28, f"{index:02d}", 9,
-             ppt_color(colors["muted"]), True, PP_ALIGN.RIGHT)
-    add_brand_mark(slide, 11.72, 7.07, .22, colors)
+    add_text(
+        slide, .57, 7.14, 9.8, .16, "SLIDEFORGE  ·  APRESENTAÇÃO",
+        7.5, ppt_color(colors["muted"]), True, font=MONO_FONT, margin=0
+    )
+    add_text(
+        slide, 12.10, 7.07, .54, .24, f"{index:02d}", 8.5,
+        ppt_color(colors["muted"]), True, align=PP_ALIGN.RIGHT, margin=0
+    )
+
+
+def add_cover(prs, plan, colors, blank):
+    cover = prs.slides.add_slide(blank)
+    cover.background.fill.solid()
+    cover.background.fill.fore_color.rgb = ppt_color(colors["cover"])
+    decor = cover.shapes.add_shape(
+        MSO_SHAPE.OVAL, Inches(9.2), Inches(-1.45), Inches(5.9), Inches(5.9)
+    )
+    decor.fill.solid()
+    decor.fill.fore_color.rgb = ppt_color(colors["cover_soft"])
+    decor.fill.transparency = 17
+    decor.line.fill.background()
+    decor2 = cover.shapes.add_shape(
+        MSO_SHAPE.OVAL, Inches(10.4), Inches(4.5), Inches(4.0), Inches(4.0)
+    )
+    decor2.fill.solid()
+    decor2.fill.fore_color.rgb = ppt_color(colors["secondary"])
+    decor2.fill.transparency = 45
+    decor2.line.fill.background()
+    add_text(
+        cover, .85, 1.62, 7.2, .35, "APRESENTAÇÃO  /  CONTEÚDO",
+        10, ppt_color(colors["secondary"]), True, font=MONO_FONT, margin=0
+    )
+    add_text(
+        cover, .82, 2.30, 8.6, 1.65, plan.get("title", "Apresentação"),
+        38, ppt_color("FFFFFF"), True, valign=MSO_ANCHOR.BOTTOM,
+        font=TITLE_FONT, margin=.02
+    )
+    add_text(
+        cover, .87, 4.22, 7.8, 1.10, plan.get("subtitle", ""),
+        19, ppt_color("F4F1EC"), valign=MSO_ANCHOR.TOP, margin=.02
+    )
+    add_text(
+        cover, .88, 6.43, 9.0, .28,
+        f"{plan.get('presentation_type', 'Apresentação')}  ·  {plan.get('depth', 'Detalhado')}",
+        9.5, ppt_color(colors["secondary"]), True, font=MONO_FONT, margin=0
+    )
+    return cover
+
+
+def _normalise_blocks(item):
+    blocks = item.get("blocks")
+    if isinstance(blocks, list) and blocks:
+        result = []
+        for block in blocks:
+            if isinstance(block, dict):
+                heading = str(block.get("heading") or block.get("title") or "").strip()
+                text = str(block.get("text") or block.get("body") or "").strip()
+            else:
+                heading, text = "", str(block or "").strip()
+            if text:
+                result.append({"heading": heading, "text": text})
+        if result:
+            return result[:5]
+    result = []
+    for bullet in item.get("bullets", [])[:5]:
+        value = str(bullet or "").strip()
+        if not value:
+            continue
+        heading, text = "", value
+        if ": " in value:
+            first, rest = value.split(": ", 1)
+            if 1 <= len(first.split()) <= 6:
+                heading, text = first.strip(), rest.strip()
+        result.append({"heading": heading, "text": text})
+    return result
+
+
+def _render_image_right(slide, item, blocks, lead, takeaway, colors, number):
+    image = item.get("image_path")
+    add_kicker(slide, item.get("section", "CONTEÚDO"), colors, .48, .23)
+    add_title(slide, item.get("title", "Slide"), colors, .48, .82, 8.65, 1.03, 31)
+    add_lead(slide, lead, colors, .55, 1.92, 8.55, .75, 15.8)
+    image_ok = add_picture_cover(slide, image, 9.58, .47, 3.28, 6.38)
+    if image_ok:
+        add_image_credit(slide, item.get("image_credit"), 9.58, 6.88, 3.28, colors)
+    if len(blocks) <= 2:
+        positions = [(.54, 2.90, 8.65, 1.48), (.54, 4.55, 8.65, 1.48)]
+        for idx, block in enumerate(blocks):
+            add_block(slide, block, *positions[idx], colors,
+                      heading_size=18.5, body_size=13.4, index=idx)
+    else:
+        for idx, block in enumerate(blocks[:4]):
+            row, col = divmod(idx, 2)
+            x = .54 + col * 4.43
+            y = 2.83 + row * 1.62
+            add_block(slide, block, x, y, 4.20, 1.48, colors,
+                      heading_size=14.2, body_size=10.8, index=idx)
+    add_takeaway(slide, takeaway, colors, .54, 6.34, 8.65, .58, size=12.6)
+    add_footer(slide, number, colors)
+
+
+def _render_image_left(slide, item, blocks, lead, takeaway, colors, number):
+    image_ok = add_picture_cover(slide, item.get("image_path"), .52, .93, 3.10, 5.92)
+    if image_ok:
+        add_image_credit(slide, item.get("image_credit"), .52, 6.89, 3.10, colors)
+    add_kicker(slide, item.get("section", "CONTEÚDO"), colors, 3.88, .28)
+    add_title(slide, item.get("title", "Slide"), colors, 3.84, .88, 8.88, 1.10, 31)
+    add_lead(slide, lead, colors, 3.92, 2.05, 8.68, .80, 15.8)
+    if len(blocks) <= 2:
+        for idx, block in enumerate(blocks):
+            add_block(
+                slide, block, 3.90, 3.10 + idx * 1.62, 8.68, 1.48,
+                colors, heading_size=17.0, body_size=13.4, panel=False, index=idx
+            )
+    else:
+        for idx, block in enumerate(blocks[:4]):
+            row, col = divmod(idx, 2)
+            x = 3.90 + col * 4.40
+            y = 3.05 + row * 1.62
+            add_block(
+                slide, block, x, y, 4.18, 1.48,
+                colors, heading_size=14.2, body_size=10.8, panel=True, index=idx
+            )
+    add_takeaway(slide, takeaway, colors, 3.90, 6.46, 8.68, .50, size=12.6)
+    add_footer(slide, number, colors)
+
+
+def _render_banner(slide, item, blocks, lead, takeaway, colors, number):
+    add_kicker(slide, item.get("section", "CONTEXTO"), colors, .50, .26)
+    add_title(slide, item.get("title", "Slide"), colors, .50, .89, 12.25, .82, 32)
+    add_lead(slide, lead, colors, .58, 1.78, 12.05, .66, 16.2)
+    image_ok = add_picture_cover(slide, item.get("image_path"), .53, 2.55, 12.24, 1.48)
+    if image_ok:
+        add_image_credit(slide, item.get("image_credit"), .56, 4.06, 11.8, colors)
+    # The wide image introduces the subject; the lower section still carries
+    # the actual explanatory blocks, so no generated information is discarded.
+    cards = blocks[:3]
+    columns = 3 if len(cards) == 3 else max(1, len(cards))
+    gap = .16
+    available = 12.24 - (columns - 1) * gap
+    card_width = available / columns
+    for idx, block in enumerate(cards):
+        row, col = divmod(idx, columns)
+        x = .53 + col * (card_width + gap)
+        y = 4.30 + row * 1.55
+        if not image_ok:
+            y = 2.62 + row * 1.55
+        add_block(
+            slide, block, x, y, card_width, 1.42, colors,
+            heading_size=14.2, body_size=11.8, panel=True, index=idx
+        )
+    add_takeaway(slide, takeaway, colors, .53, 6.23, 12.24, .62, size=14.0)
+    add_footer(slide, number, colors)
+
+
+def _render_three_columns(slide, item, blocks, lead, takeaway, colors, number):
+    if len(blocks) > 3:
+        _render_four_cards(slide, item, blocks, lead, takeaway, colors, number)
+        return
+    add_kicker(slide, item.get("section", "IDEIAS PRINCIPAIS"), colors, .50, .26)
+    add_title(slide, item.get("title", "Slide"), colors, .50, .88, 12.2, .85, 32)
+    add_lead(slide, lead, colors, .58, 1.78, 12.0, .62, 16.0)
+    blocks = blocks[:3]
+    for idx, block in enumerate(blocks):
+        x = .52 + idx * 4.12
+        add_panel(slide, x, 2.65, 3.85, 3.28, colors, dark=False)
+        badge = slide.shapes.add_shape(
+            MSO_SHAPE.OVAL, Inches(x + .22), Inches(2.89), Inches(.52), Inches(.52)
+        )
+        badge.fill.solid()
+        badge.fill.fore_color.rgb = ppt_color(colors["accent"] if idx % 2 == 0 else colors["secondary"])
+        badge.line.fill.background()
+        add_text(slide, x + .22, 2.90, .52, .48, str(idx + 1), 11,
+                 ppt_color("FFFFFF"), True, align=PP_ALIGN.CENTER, margin=0)
+        add_block(
+            slide, block, x + .20, 3.57, 3.43, 2.13, colors,
+            heading_size=17, body_size=13.3, panel=False, index=idx
+        )
+    add_takeaway(slide, takeaway, colors, .52, 6.23, 12.16, .64, size=14.2)
+    add_footer(slide, number, colors)
+
+
+def _render_four_cards(slide, item, blocks, lead, takeaway, colors, number):
+    add_kicker(slide, item.get("section", "PONTOS-CHAVE"), colors, .50, .26)
+    add_title(slide, item.get("title", "Slide"), colors, .50, .88, 12.2, .86, 32)
+    add_lead(slide, lead, colors, .58, 1.78, 12.0, .65, 15.8)
+    cards = blocks[:4]
+    if len(cards) == 3:
+        card_width = 3.82
+        start_x = .73
+        step = 4.08
+    else:
+        card_width = 2.82
+        start_x = .52
+        step = 3.08
+    for idx, block in enumerate(cards):
+        x = start_x + idx * step
+        add_block(
+            slide, block, x, 2.70, card_width, 3.20, colors,
+            heading_size=16, body_size=12.0 if len(cards) == 4 else 13.0,
+            panel=True, index=idx
+        )
+    add_takeaway(slide, takeaway, colors, .52, 6.22, 12.16, .64, size=14.0)
+    add_footer(slide, number, colors)
+
+
+def _render_text_focus(slide, item, blocks, lead, takeaway, colors, number):
+    add_kicker(slide, item.get("section", "ANÁLISE"), colors, .52, .27)
+    add_title(slide, item.get("title", "Slide"), colors, .52, .90, 12.1, 1.05, 35)
+    add_lead(slide, lead, colors, .62, 2.02, 12.0, .80, 18)
+    if len(blocks) <= 2:
+        positions = [(.58, 3.02, 5.95, 2.80), (6.78, 3.02, 5.95, 2.80)]
+        for idx, block in enumerate(blocks):
+            add_block(slide, block, *positions[idx], colors,
+                      heading_size=19, body_size=15.3, panel=True, index=idx)
+    else:
+        for idx, block in enumerate(blocks[:4]):
+            col = idx % 2
+            row = idx // 2
+            x = .58 + col * 6.18
+            y = 2.96 + row * 1.62
+            add_block(slide, block, x, y, 5.95, 1.46, colors,
+                      heading_size=16.2, body_size=12.8, panel=True, index=idx)
+    add_takeaway(slide, takeaway, colors, .58, 6.25, 12.15, .62, size=14.0)
+    add_footer(slide, number, colors)
+
+
+def _render_split_text(slide, item, blocks, lead, takeaway, colors, number):
+    add_kicker(slide, item.get("section", "PERSPECTIVAS"), colors, .52, .27)
+    add_title(slide, item.get("title", "Slide"), colors, .52, .90, 12.1, .95, 34)
+    add_lead(slide, lead, colors, .62, 1.91, 12.0, .62, 16.5)
+    columns = [blocks[::2], blocks[1::2]]
+    labels = ["PERSPECTIVA A", "PERSPECTIVA B"]
+    for col, subset in enumerate(columns):
+        x = .58 + col * 6.17
+        add_text(slide, x + .08, 2.70, 5.72, .29, labels[col], 9.2,
+                 ppt_color(colors["accent"] if col == 0 else colors["secondary"]),
+                 True, font=MONO_FONT, margin=0)
+        for row, block in enumerate(subset[:2]):
+            y = 3.12 + row * 1.52
+            add_block(slide, block, x, y, 5.92, 1.38, colors,
+                      heading_size=16.5, body_size=13.2, panel=True, index=row + col * 2)
+    add_takeaway(slide, takeaway, colors, .58, 6.25, 12.15, .62, size=14.0)
+    add_footer(slide, number, colors)
+
+
+def render_content_slide(prs, item, colors, number, blank):
+    slide = prs.slides.add_slide(blank)
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = ppt_color(colors["bg"])
+    # A subtle top rule keeps the deck coherent without forcing the same layout.
+    top = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.075)
+    )
+    top.fill.solid()
+    top.fill.fore_color.rgb = ppt_color(colors["secondary"])
+    top.line.fill.background()
+
+    blocks = _normalise_blocks(item)
+    lead = str(item.get("lead", "") or "").strip()
+    takeaway = str(item.get("takeaway") or item.get("notes") or "").strip()
+    layout = str(item.get("layout", "image_right")).strip().lower()
+    layout = LEGACY_LAYOUTS.get(layout, layout)
+    if layout not in LAYOUTS:
+        layout = "image_right"
+
+    # Image-dependent compositions fall back to typography-led layouts when
+    # no licensed image could be retrieved or the image file has disappeared.
+    image_path = item.get("image_path")
+    has_image = Path(str(image_path or "")).is_file()
+    if layout in {"image_right", "image_left", "banner"} and not has_image:
+        layout = "text_focus" if layout != "banner" else "three_columns"
+    if layout == "banner" and len(blocks) > 3:
+        # A banner with four long explanations gets too compressed; keep the
+        # same image but switch to the more spacious right-image composition.
+        layout = "image_right"
+
+    renderer = {
+        "image_right": _render_image_right,
+        "image_left": _render_image_left,
+        "banner": _render_banner,
+        "three_columns": _render_three_columns,
+        "four_cards": _render_four_cards,
+        "text_focus": _render_text_focus,
+        "split_text": _render_split_text,
+    }[layout]
+    renderer(slide, item, blocks, lead, takeaway, colors, number)
+    return slide
+
+
+def add_sources_slide(prs, sources, colors, page_number, blank):
+    if not sources:
+        return
+    slide = prs.slides.add_slide(blank)
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = ppt_color(colors["bg"])
+    top = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.075)
+    )
+    top.fill.solid()
+    top.fill.fore_color.rgb = ppt_color(colors["secondary"])
+    top.line.fill.background()
+    add_kicker(slide, "REFERÊNCIAS", colors, .56, .30)
+    add_title(slide, "Fontes e materiais consultados", colors, .56, .90, 12.0, .82, 30)
+    add_lead(
+        slide,
+        "Consulte os materiais originais para conferir o contexto, as datas e a interpretação das informações utilizadas.",
+        colors, .62, 1.82, 12.0, .55, 14.8
+    )
+    for index, source in enumerate(sources[:8]):
+        col = index // 4
+        row = index % 4
+        x = .60 + col * 6.15
+        y = 2.55 + row * .91
+        add_panel(slide, x, y, 5.90, .78, colors)
+        title = str(source.get("title", "Fonte"))[:145]
+        link = add_text(slide, x + .16, y + .09, 5.55, .30,
+                        f"[{index + 1}] {title}", 11.2,
+                        ppt_color(colors["accent"]), True, margin=.01)
+        try:
+            if link.text_frame.paragraphs[0].runs:
+                link.text_frame.paragraphs[0].runs[0].hyperlink.address = source.get("url", "")
+        except Exception:
+            pass
+        add_text(slide, x + .17, y + .43, 5.48, .20,
+                 str(source.get("domain", ""))[:95], 8.5,
+                 ppt_color(colors["muted"]), margin=0)
+    add_footer(slide, page_number, colors)
+
 
 def make_pptx(plan, path, theme):
     _load_pptx()
-    colors = THEMES.get(theme, THEMES["Midnight"])
+    colors = THEMES.get(theme, THEMES.get("Editorial", THEMES["Midnight"]))
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
+    add_cover(prs, plan, colors, blank)
+    slides = plan.get("slides", [])
+    for index, item in enumerate(slides, start=1):
+        render_content_slide(prs, item, colors, index, blank)
+    add_sources_slide(prs, plan.get("sources", []), colors, len(slides) + 1, blank)
 
-    cover = prs.slides.add_slide(blank)
-    cover.background.fill.solid()
-    cover.background.fill.fore_color.rgb = ppt_color(colors["cover"])
-    decor = cover.shapes.add_shape(MSO_SHAPE.OVAL, Inches(9.4), Inches(-1.5), Inches(5.6), Inches(5.6))
-    decor.fill.solid()
-    decor.fill.fore_color.rgb = ppt_color(colors["cover_soft"])
-    decor.fill.transparency = 22
-    decor.line.fill.background()
-    decor2 = cover.shapes.add_shape(MSO_SHAPE.OVAL, Inches(10.7), Inches(3.8), Inches(3.8), Inches(3.8))
-    decor2.fill.solid()
-    decor2.fill.fore_color.rgb = ppt_color(colors["accent"])
-    decor2.fill.transparency = 45
-    decor2.line.fill.background()
-    add_brand_mark(cover, .95, .86, .58, colors)
-    add_text(cover, 2.0, .92, 6.5, .35, "SLIDEFORGE  /  APRESENTAÇÃO", 10,
-             ppt_color(colors["secondary"]), True)
-    add_text(cover, .98, 2.05, 10.7, 2.2, plan.get("title", "Apresentação"),
-             34, ppt_color("FFFFFF"), True, valign=MSO_ANCHOR.BOTTOM)
-    add_text(cover, 1.03, 4.55, 9.1, 1.0, plan.get("subtitle", ""),
-             18, ppt_color("D9E1EF"), False, valign=MSO_ANCHOR.TOP)
-    add_text(cover, 1.05, 6.55, 9.5, .3,
-             f"{plan.get('presentation_type','Apresentação')}  •  {plan.get('depth','Detalhado')}",
-             10, ppt_color(colors["secondary"]), True)
-
-    for idx, item in enumerate(plan.get("slides", []), start=1):
-        slide = prs.slides.add_slide(blank)
-        slide.background.fill.solid()
-        slide.background.fill.fore_color.rgb = ppt_color(colors["bg"])
-        top = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.10))
-        top.fill.solid()
-        top.fill.fore_color.rgb = ppt_color(colors["accent"])
-        top.line.fill.background()
-        section = str(item.get("section", "CONTEÚDO")).upper()[:42]
-        add_text(slide, .78, .35, 10.9, .27, section, 9, ppt_color(colors["accent"]), True)
-        add_text(slide, .72, .67, 11.9, .76, item.get("title", "Slide"), 25,
-                 ppt_color(colors["ink"]), True, valign=MSO_ANCHOR.MIDDLE)
-        rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(.80), Inches(1.48), Inches(.82), Inches(.045))
-        rule.fill.solid()
-        rule.fill.fore_color.rgb = ppt_color(colors["secondary"])
-        rule.line.fill.background()
-
-        bullets = item.get("bullets", [])[:5]
-        layout = item.get("layout", "standard")
-        # Five-card grids use non-overlapping 3+2 placement. Process and comparison
-        # layouts are limited to four items to keep content clear of the footer.
-        if layout == "cards" and len(bullets) == 5:
-            positions = [
-                (.78, 1.78), (4.82, 1.78), (8.86, 1.78),
-                (2.80, 4.12), (6.84, 4.12)
-            ]
-            for j, bullet in enumerate(bullets):
-                x, y = positions[j]
-                add_card(slide, x, y, 3.68, 1.98, bullet, j, colors, 12.8)
-        elif layout == "cards" and len(bullets) >= 3:
-            positions = [
-                (.78, 1.78), (6.78, 1.78), (.78, 4.15), (6.78, 4.15)
-            ]
-            for j, bullet in enumerate(bullets[:4]):
-                x, y = positions[j]
-                add_card(slide, x, y, 5.75, 2.05, bullet, j, colors, 14.2)
-        elif layout == "comparison" and len(bullets) == 4:
-            add_text(slide, .95, 1.68, 5.4, .34, "PERSPECTIVA A", 10,
-                     ppt_color(colors["accent"]), True)
-            add_text(slide, 6.95, 1.68, 5.4, .34, "PERSPECTIVA B", 10,
-                     ppt_color(colors["secondary"]), True)
-            for j, bullet in enumerate(bullets):
-                col = 0 if j < 2 else 1
-                row = j if col == 0 else j - 2
-                x = .80 + col * 5.95
-                y = 2.08 + row * 2.25
-                add_card(slide, x, y, 5.55, 1.95, bullet, j, colors, 13.8)
-        elif layout == "process" and len(bullets) <= 4:
-            for j, bullet in enumerate(bullets):
-                y = 1.74 + j * 1.24
-                circle = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(.90), Inches(y + .19), Inches(.44), Inches(.44))
-                circle.fill.solid()
-                circle.fill.fore_color.rgb = ppt_color(colors["accent"] if j % 2 == 0 else colors["secondary"])
-                circle.line.fill.background()
-                add_text(slide, .90, y + .19, .44, .44, str(j + 1), 11,
-                         ppt_color("FFFFFF"), True, PP_ALIGN.CENTER)
-                add_card(slide, 1.58, y, 10.75, 1.02, bullet, j, colors, 13.6)
-                if j < len(bullets) - 1:
-                    line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.10), Inches(y + .63), Inches(.045), Inches(.58))
-                    line.fill.solid()
-                    line.fill.fore_color.rgb = ppt_color(colors["line"])
-                    line.line.fill.background()
-        else:
-            count = max(1, len(bullets))
-            gap = 5.25 / count
-            for j, bullet in enumerate(bullets):
-                y = 1.72 + j * gap
-                h = gap - .11
-                add_card(slide, .82, y, 11.65, h, bullet, j, colors, 15.0)
-        add_footer(slide, idx, colors)
-        notes = str(item.get("notes", "")).strip()
-        if notes:
-            try:
-                slide.notes_slide.notes_text_frame.text = notes
-            except Exception:
-                pass
-
-    sources = plan.get("sources", [])
-    if sources:
-        slide = prs.slides.add_slide(blank)
-        slide.background.fill.solid()
-        slide.background.fill.fore_color.rgb = ppt_color(colors["bg"])
-        top = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.10))
-        top.fill.solid()
-        top.fill.fore_color.rgb = ppt_color(colors["accent"])
-        top.line.fill.background()
-        add_text(slide, .78, .45, 11.8, .7, "Fontes e materiais consultados", 24,
-                 ppt_color(colors["ink"]), True)
-        add_text(slide, .82, 1.15, 11.6, .36,
-                 "Resultados encontrados na web. Consulte as páginas originais e confira os dados antes de reutilizar.",
-                 9.5, ppt_color(colors["muted"]))
-        for j, source in enumerate(sources[:8]):
-            col = j // 4
-            row = j % 4
-            x = .82 + col * 6.05
-            y = 1.75 + row * 1.25
-            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(x), Inches(y), Inches(5.75), Inches(1.08))
-            card.fill.solid()
-            card.fill.fore_color.rgb = ppt_color(colors["card"])
-            card.line.color.rgb = ppt_color(colors["line"])
-            title = str(source.get("title", "Fonte"))[:150]
-            link = add_text(slide, x + .12, y + .08, 5.48, .40,
-                            f"[{j+1}] {title}", 10.5, ppt_color(colors["accent"]), True,
-                            valign=MSO_ANCHOR.MIDDLE)
-            try:
-                if link.text_frame.paragraphs[0].runs:
-                    link.text_frame.paragraphs[0].runs[0].hyperlink.address = source.get("url", "")
-            except Exception:
-                pass
-            add_text(slide, x + .14, y + .52, 5.42, .20,
-                     str(source.get("domain", ""))[:90], 8.5, ppt_color(colors["muted"]))
-            snippet = str(source.get("snippet", "")).strip()[:160]
-            add_text(slide, x + .14, y + .70, 5.42, .30, snippet, 8.2,
-                     ppt_color(colors["ink"]), valign=MSO_ANCHOR.TOP)
-        add_footer(slide, len(plan.get("slides", [])) + 1, colors)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")

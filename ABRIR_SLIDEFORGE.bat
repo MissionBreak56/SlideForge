@@ -1,11 +1,11 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "APP=%~dp0dist\SlideForge\SlideForge.exe"
+set "APP=%~dp0dist\SlideForge-2.5.0\SlideForge\SlideForge.exe"
 
 if not exist "%APP%" (
-    echo A nova versao ainda nao foi compilada.
-    echo Execute BUILD_EXE.bat primeiro.
+    echo O pacote SlideForge 2.5.0 nao foi encontrado.
+    echo Execute BUILD_EXE.bat para compilar a versao local.
     pause
     exit /b 1
 )

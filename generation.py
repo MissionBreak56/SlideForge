@@ -2,10 +2,11 @@
 import json
 import math
 import re
+import uuid
 from datetime import datetime
 
 from local_ai import ensure_local_server
-from web_search import search_web
+from web_search import search_web, download_commons_image
 from themes import THEMES, DEPTH_RULES
 import storage
 from storage import clean_name
@@ -134,6 +135,18 @@ def _normalize_text(value):
     return re.sub(r"\W+", " ", str(value or "").casefold()).strip()
 
 
+EDITORIAL_LAYOUTS = {
+    "image_right", "image_left", "banner", "three_columns",
+    "four_cards", "text_focus", "split_text",
+}
+LEGACY_LAYOUTS = {
+    "standard": "image_right",
+    "cards": "four_cards",
+    "comparison": "split_text",
+    "process": "three_columns",
+}
+
+
 def validate_outline(data, count):
     errors = []
     if not isinstance(data, dict):
@@ -176,17 +189,19 @@ def validate_outline(data, count):
             if key in focuses:
                 errors.append(f"Slide {i}: foco repetido.")
             focuses.add(key)
-        layout = str(item.get("layout", "standard")).strip().lower()
-        item["layout"] = layout if layout in {"standard", "cards", "comparison", "process"} else "standard"
+        layout = str(item.get("layout", "image_right")).strip().lower()
+        if layout in LEGACY_LAYOUTS:
+            layout = LEGACY_LAYOUTS[layout]
+        item["layout"] = layout if layout in EDITORIAL_LAYOUTS else "image_right"
     return errors
 
 
 _TERMINAL = (".", "!", "?", "…", "”", '"', "]")
 _NOTE_TEMPLATES = (
-    "Ao apresentar este slide, destaque que {x}",
-    "Para fixar a ideia, explique com um exemplo prático que {x}",
-    "Conecte com o público lembrando que {x}",
-    "Finalize o ponto reforçando que {x}",
+    "Esse ponto é importante porque {x}",
+    "Na prática, isso significa que {x}",
+    "Um exemplo dessa aplicação é que {x}",
+    "Isso ajuda a compreender como {x}",
 )
 
 
@@ -235,37 +250,29 @@ def _split_bullet_text(value):
 
 
 def validate_slide_batch(data, expected, depth, final_attempt=False):
-    """Valida (e corrige o que for seguro) a resposta de conteúdo.
-
-    Correções estruturais sempre são aplicadas: título do roteiro, layout padrão, tópicos
-    em texto único ou em excesso. Na última tentativa (final_attempt) também são aplicados
-    ajustes de último recurso para notas curtas e tópicos longos, para não perder o slide.
-    """
+    """Valida os blocos editoriais e preserva compatibilidade com projetos antigos."""
     rule = DEPTH_RULES.get(depth, DEPTH_RULES["Detalhado"])
     errors = []
     if not isinstance(data, dict):
         return ["A resposta do conteúdo não é um objeto JSON."]
     slides = data.get("slides")
-    # The content stage asks the model for one slide per request. Accept a
-    # single slide object and normalize it to the canonical list representation.
     if isinstance(slides, dict) and len(expected) == 1:
         slides = [slides]
         data["slides"] = slides
     if not isinstance(slides, list):
         return ["A chave 'slides' precisa conter uma lista."]
     if len(slides) > len(expected) >= 1:
-        # A IA devolveu slides a mais: mantém os que correspondem ao roteiro (ou os primeiros).
         wanted = [_normalize_text(item.get("title", "")) for item in expected]
         picked = []
-        for slide in slides:
-            if isinstance(slide, dict) and _normalize_text(slide.get("title", "")) in wanted \
+        for candidate in slides:
+            if isinstance(candidate, dict) and _normalize_text(candidate.get("title", "")) in wanted \
                     and len(picked) < len(expected):
-                picked.append(slide)
-        for slide in slides:
+                picked.append(candidate)
+        for candidate in slides:
             if len(picked) >= len(expected):
                 break
-            if slide not in picked:
-                picked.append(slide)
+            if candidate not in picked:
+                picked.append(candidate)
         slides = picked
         data["slides"] = slides
     if len(slides) != len(expected):
@@ -273,73 +280,125 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
             f"A chamada solicitava {len(expected)} slide(s), mas a IA devolveu {len(slides)}. "
             "A lista slides deve conter exatamente a quantidade solicitada."
         ]
+
     for i, slide in enumerate(slides, 1):
         if not isinstance(slide, dict):
-            errors.append(
-                f"Slide {i}: estrutura inválida (tipo {type(slide).__name__})."
-            )
+            errors.append(f"Slide {i}: estrutura inválida (tipo {type(slide).__name__}).")
             continue
         expected_item = expected[i - 1] if i <= len(expected) else {}
-        title = str(slide.get("title", "")).strip()
         if expected_item.get("title"):
-            # O título oficial vem do roteiro; divergências de redação não justificam nova tentativa.
             slide["title"] = expected_item["title"]
-        elif not title:
+        elif not str(slide.get("title", "")).strip():
             errors.append(f"Slide {i}: título ausente.")
-        layout = str(slide.get("layout", "standard")).strip().lower()
-        if layout not in {"standard", "cards", "comparison", "process"}:
-            layout = "standard"
-        slide["layout"] = layout
 
-        bullets = slide.get("bullets", [])
-        if isinstance(bullets, str):
-            bullets = _split_bullet_text(bullets)
-        if isinstance(bullets, list):
-            bullets = [b for b in bullets if not isinstance(b, str) or b.strip()]
-            if len(bullets) > rule["bullets"]:
-                bullets = bullets[:rule["bullets"]]
-        slide["bullets"] = bullets
-        if not isinstance(bullets, list) or len(bullets) != rule["bullets"]:
-            errors.append(f"Slide {i}: precisa conter exatamente {rule['bullets']} tópicos.")
+        layout = str(slide.get("layout", expected_item.get("layout", "image_right"))).strip().lower()
+        layout = LEGACY_LAYOUTS.get(layout, layout)
+        slide["layout"] = layout if layout in EDITORIAL_LAYOUTS else "image_right"
+
+        raw_blocks = slide.get("blocks")
+        structured = isinstance(raw_blocks, list) and bool(raw_blocks)
+        blocks = []
+        if structured:
+            for block in raw_blocks:
+                if isinstance(block, str):
+                    heading, text = "", block
+                elif isinstance(block, dict):
+                    heading = str(block.get("heading") or block.get("title") or "").strip()
+                    text = str(block.get("text") or block.get("body") or block.get("description") or "").strip()
+                else:
+                    continue
+                text = re.sub(r"\s+", " ", text).strip()
+                heading = re.sub(r"\s+", " ", heading).strip()[:90]
+                if text:
+                    blocks.append({"heading": heading, "text": text})
+        else:
+            legacy = slide.get("bullets", [])
+            if isinstance(legacy, str):
+                legacy = _split_bullet_text(legacy)
+            if isinstance(legacy, list):
+                for bullet in legacy:
+                    if not isinstance(bullet, str) or not bullet.strip():
+                        continue
+                    value = re.sub(r"\s+", " ", bullet).strip()
+                    heading = ""
+                    text = value
+                    if ": " in value:
+                        possible, remainder = value.split(": ", 1)
+                        if 1 <= word_count(possible) <= 6 and remainder:
+                            heading, text = possible.strip(), remainder.strip()
+                    blocks.append({"heading": heading, "text": text})
+
+        target_blocks = rule["bullets"]
+        if len(blocks) > target_blocks:
+            blocks = blocks[:target_blocks]
+        slide["blocks"] = blocks
+        if len(blocks) != target_blocks:
+            errors.append(f"Slide {i}: precisa conter exatamente {target_blocks} blocos explicativos.")
             continue
-        normalized_bullets = set()
-        for j, bullet in enumerate(bullets, 1):
-            if not isinstance(bullet, str) or not bullet.strip():
-                errors.append(f"Slide {i}, tópico {j}: conteúdo vazio ou inválido.")
+
+        normalized_blocks = set()
+        bullet_texts = []
+        for j, block in enumerate(blocks, 1):
+            value = block["text"].strip()
+            if not value:
+                errors.append(f"Slide {i}, bloco {j}: texto vazio.")
                 continue
-            if final_attempt and word_count(bullet) > rule["max"] + 12:
-                bullet = _trim_bullet(bullet.strip(), rule["max"])
-                slide["bullets"][j - 1] = bullet
-            key = _normalize_text(bullet)
-            if key in normalized_bullets:
-                errors.append(f"Slide {i}, tópico {j}: conteúdo repetido.")
-            normalized_bullets.add(key)
-            size = word_count(bullet)
-            # Tolerância de 2 palavras: um tópico um pouco abaixo da meta não invalida o slide.
-            if size < max(2, rule["min"] - 2):
-                errors.append(f"Slide {i}, tópico {j}: curto ({size} palavras; mínimo {rule['min']}).")
-            if size > rule["max"] + 12:
-                errors.append(f"Slide {i}, tópico {j}: excessivamente longo ({size} palavras).")
-            # Slide copy can be concise; normalize final punctuation rather than
-            # rejecting an otherwise valid idea for a missing terminal period.
-            if not bullet.strip().endswith(_TERMINAL):
-                slide["bullets"][j - 1] = bullet.strip().rstrip(",;:") + "."
+            size = word_count(value)
+            minimum = rule["block_min"] if structured else max(2, rule["min"] - 2)
+            maximum = rule["block_max"] if structured else rule["max"]
+            limit = maximum if structured else rule["max"]
+            if final_attempt and size > maximum + 12:
+                value = _trim_bullet(value, limit)
+                block["text"] = value
+                size = word_count(value)
+            key = _normalize_text(block.get("heading", "") + " " + value)
+            if key in normalized_blocks:
+                errors.append(f"Slide {i}, bloco {j}: conteúdo repetido.")
+            normalized_blocks.add(key)
+            if size < max(2, minimum - 2):
+                errors.append(f"Slide {i}, bloco {j}: curto ({size} palavras; mínimo {minimum}).")
+            if size > maximum + 12:
+                errors.append(f"Slide {i}, bloco {j}: excessivamente longo ({size} palavras).")
+            if not value.endswith(_TERMINAL):
+                block["text"] = value.rstrip(",;:") + "."
+            bullet_texts.append(block["text"])
+        slide["bullets"] = bullet_texts
+
+        lead = str(slide.get("lead", "") or "").strip()
+        if isinstance(slide.get("lead"), list):
+            lead = " ".join(str(part) for part in slide["lead"]).strip()
+        slide["lead"] = re.sub(r"\s+", " ", lead)[:900]
+        takeaway = slide.get("takeaway") or slide.get("notes") or ""
+        if isinstance(takeaway, list):
+            takeaway = " ".join(str(part) for part in takeaway)
+        slide["takeaway"] = re.sub(r"\s+", " ", str(takeaway or "")).strip()[:420]
+        slide["notes"] = slide["takeaway"]
+        slide["image_query"] = re.sub(r"\s+", " ", str(slide.get("image_query") or "")).strip()[:180]
+
+        if final_attempt and not slide["lead"]:
+            first_block = blocks[0]["text"]
+            lead = first_block.split(". ", 1)[0].strip()
+            if not lead.endswith(_TERMINAL):
+                lead += "."
+            slide["lead"] = lead
         if final_attempt:
             _repair_notes(slide, rule)
-        notes = slide.get("notes", "")
-        if isinstance(notes, list):
-            notes = " ".join(str(part) for part in notes)
-        notes = str(notes or "").strip()
-        slide["notes"] = notes
+            slide["takeaway"] = slide["notes"]
+        lead_words = word_count(slide["lead"])
+        if structured and lead_words < rule["lead_min"]:
+            errors.append(
+                f"Slide {i}: abertura curta ({lead_words} palavras; mínimo {rule['lead_min']})."
+            )
+        notes = slide.get("takeaway", "")
         minimum_notes = rule["notes_min_words"]
         minimum_sentences = rule["notes_min_sentences"]
         if word_count(notes) < minimum_notes:
             errors.append(
-                f"Slide {i}: notas curtas ({word_count(notes)} palavras; mínimo {minimum_notes})."
+                f"Slide {i}: mensagem de fechamento curta ({word_count(notes)} palavras; mínimo {minimum_notes})."
             )
         if sentence_count(notes) < minimum_sentences:
             errors.append(
-                f"Slide {i}: notas precisam conter pelo menos {minimum_sentences} frases completas."
+                f"Slide {i}: mensagem de fechamento precisa conter pelo menos {minimum_sentences} frases completas."
             )
     return errors
 
@@ -359,14 +418,28 @@ def strip_invalid_citations(slides, source_count):
             slide["bullets"] = [clean(b) if isinstance(b, str) else b for b in slide["bullets"]]
         if isinstance(slide.get("notes"), str):
             slide["notes"] = clean(slide["notes"])
+        if isinstance(slide.get("takeaway"), str):
+            slide["takeaway"] = clean(slide["takeaway"])
+        if isinstance(slide.get("lead"), str):
+            slide["lead"] = clean(slide["lead"])
+        if isinstance(slide.get("blocks"), list):
+            for block in slide["blocks"]:
+                if isinstance(block, dict):
+                    block["heading"] = clean(str(block.get("heading", "")))
+                    block["text"] = clean(str(block.get("text", "")))
 
 
 def validate_citations(slides, source_count):
     errors = []
     for index, slide in enumerate(slides, 1):
+        block_text = []
+        for block in slide.get("blocks", []):
+            if isinstance(block, dict):
+                block_text.extend([str(block.get("heading", "")), str(block.get("text", ""))])
         text = " ".join(
             [str(value) for value in slide.get("bullets", [])]
-            + [str(slide.get("notes", ""))]
+            + [str(slide.get("lead", "")), str(slide.get("takeaway", slide.get("notes", "")))]
+            + block_text
         )
         for source_id in re.findall(r"\[(\d{1,2})\]", text):
             if int(source_id) < 1 or int(source_id) > source_count:
@@ -408,10 +481,11 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
             "Slides anteriores já planejados (contexto, não copie):\n"
             + json.dumps(sequence_context, ensure_ascii=False)
             + "\nCrie somente UM slide de conteúdo, com título específico, seção, foco exclusivo "
-            "e layout válido. O foco deve explicar o que este slide acrescenta ao tema.\n"
+            "e uma composição editorial adequada ao assunto. Escolha entre image_right, image_left, "
+            "banner, three_columns, four_cards, text_focus ou split_text.\n"
             "Retorne somente JSON válido neste formato: "
             "{\"slides\":[{\"title\":\"...\",\"section\":\"...\","
-            "\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
+            "\"focus\":\"...\",\"layout\":\"image_right|image_left|banner|three_columns|four_cards|text_focus|split_text\"}]}. "
             "A lista slides deve conter exatamente um elemento objeto. Não retorne lista vazia, "
             "comentários, markdown, texto extra, fontes ou citações."
         )
@@ -515,8 +589,11 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
     outline_system = (
         "Você é um editor-chefe de apresentações. Retorne somente JSON válido no formato "
         "{\"title\":\"...\",\"subtitle\":\"...\",\"slides\":[{\"title\":\"...\","
-        "\"section\":\"...\",\"focus\":\"...\",\"layout\":\"standard|cards|comparison|process\"}]}. "
+        "\"section\":\"...\",\"focus\":\"...\",\"layout\":\"image_right|image_left|banner|three_columns|four_cards|text_focus|split_text\"}]}. "
         "Crie uma narrativa progressiva, sem repetição, com introdução, desenvolvimento e síntese. "
+        "Varie a composição ao longo da apresentação; não repita o mesmo layout em slides consecutivos. "
+        "Use imagem lateral para temas com contexto visual, banner para panoramas, três colunas para categorias, "
+        "quatro cartões para exemplos e text_focus para raciocínios que exigem espaço. "
         "Cada slide deve acrescentar conhecimento específico. Não coloque fontes nem tópicos nesta etapa."
     )
     presentation_guidance = {
@@ -582,7 +659,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                 + json.dumps(already_planned, ensure_ascii=False) + "\n"
             )
         chunk_prompt += (
-            "Cada objeto deve ter título específico, seção, foco exclusivo e layout válido. "
+            "Cada objeto deve ter título específico, seção, foco exclusivo e uma composição editorial válida. "
             "Não resuma vários slides em um único objeto, não pule posições e não gere slides extras. "
             "Mantenha progressão lógica entre os blocos. "
             "Use somente os trechos de fontes abaixo; não invente referências.\n"
@@ -734,29 +811,35 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         if progress:
             progress(f"Desenvolvendo conteúdo: bloco {batch_number}/{total_batches}...")
         target_bullets = rule["bullets"]
+        requested_layout = batch_outline[0].get("layout", "image_right")
         system = (
-            "Você escreve conteúdo para apresentações em português do Brasil. "
-            "Responda apenas com um objeto JSON válido, sem markdown. "
-            "A chave slides deve conter uma lista com exatamente um objeto. "
-            "Esse objeto tem title, section, bullets, layout e notes. "
-            f"bullets deve ser uma lista com exatamente {target_bullets} textos. "
-            "Cada texto explica uma ideia diferente. "
-            "Use linguagem clara, natural e concreta. Não invente fatos ou números."
+            "Você é um redator e editor visual de apresentações didáticas em português do Brasil. "
+            "Responda somente com JSON válido, sem markdown. A chave slides contém exatamente um objeto. "
+            "Use os campos title, section, layout, lead, blocks, takeaway e image_query. "
+            "blocks é uma lista de objetos com heading e text. Não escreva listas com marcadores dentro dos textos. "
+            "Cada bloco deve desenvolver um aspecto próprio, com explicação em prosa."
         )
         length_instruction = (
-            f"Crie exatamente {target_bullets} tópicos diferentes. "
-            f"Cada tópico deve ter pelo menos {rule['min']} palavras e no máximo {rule['max']}. "
-            f"Como referência, tente {rule['target']} sem alongar artificialmente. "
-            "Cada tópico deve transmitir uma informação concreta; não use tópicos vazios ou repetidos. "
-            f"Nas notas do apresentador, escreva {rule['notes']}. "
-            "Explique o sentido dos tópicos, acrescente contexto útil e faça uma transição oral."
+            f"Crie exatamente {target_bullets} blocos explicativos. "
+            f"Cada texto de bloco deve ter entre {rule['block_min']} e {rule['block_max']} palavras. "
+            "Cada bloco precisa de um subtítulo curto e específico (2 a 5 palavras), seguido de parágrafo "
+            "com informação, contexto, mecanismo, exemplo ou consequência. "
+            f"A abertura lead deve ter pelo menos {rule['lead_min']} palavras e apresentar o contexto do slide. "
+            f"A mensagem takeaway deve ter {rule['notes']} e funcionar como conclusão curta, não como instrução oral. "
+            "Os blocos não podem repetir a abertura nem a mensagem final. Distribua informação nova entre eles. "
+            "Use texto fluido e didático, sem frases telegráficas. "
+            "image_query deve ser uma busca visual curta de 2 a 5 termos concretos, "
+            "ligada diretamente ao conteúdo do slide (pessoa, objeto, lugar, técnica ou acontecimento). "
+            "Não use o tema inteiro, nomes genéricos como 'história' nem conceitos abstratos. "
+            "Preencha image_query apenas em image_right, image_left ou banner; nos outros layouts, use string vazia. "
+            "Prefira imagens históricas/documentais quando o tema exigir contexto temporal; não invente legendas."
         )
         citation_instruction = (
             "Quando uma fonte sustentar uma afirmação, adicione [n] ao final da frase. "
             f"Use somente identificadores entre 1 e {len(sources)}."
             if sources else
             "Não adicione marcações de citação [n], pois nenhuma fonte externa foi validada. "
-            "Não invente referências; sinalize nas notas quando um dado precisar de verificação."
+            "Não invente referências; sinalize na explicação quando um dado precisar de verificação."
         )
         previous_title = (
             outline_slides[start - 1].get("title", "")
@@ -774,13 +857,14 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             f"Título obrigatório: {batch_outline[0].get('title', '')}.\n"
             f"Foco central: {batch_outline[0].get('focus', '')}.\n"
             f"Seção: {batch_outline[0].get('section', '')}.\n"
-            "Gere um slide que explique o foco de forma concreta e acrescente algo novo à apresentação. "
+            f"Use exatamente a composição {requested_layout}. Gere um slide que explique o foco com narrativa visual e acrescente conhecimento novo. "
             + length_instruction
             + "\nRetorne exatamente este formato JSON, sem markdown: "
             "{\"slides\":[{\"title\":\"título exato\",\"section\":\"seção\","
-            "\"bullets\":[\"tópicos conforme quantidade solicitada\"],\"layout\":\"standard\","
-            "\"notes\":\"notas do apresentador\"}]}. "
-            "A lista slides deve conter exatamente um elemento objeto e bullets deve conter exatamente a quantidade solicitada. "
+            "\"layout\":\"composição escolhida\",\"lead\":\"parágrafo de abertura\","
+            "\"blocks\":[{\"heading\":\"subtítulo\",\"text\":\"parágrafo explicativo\"}],"
+            "\"takeaway\":\"mensagem de fechamento\",\"image_query\":\"busca visual ou vazio\"}]}. "
+            "A lista slides deve conter exatamente um objeto. blocks deve conter exatamente a quantidade solicitada. "
             "Não invente fatos, números, datas ou referências. "
             + citation_instruction
             + ("\nFontes disponíveis:\n" + source_context[:1800] if sources else "")
@@ -818,12 +902,11 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                         "RASCUNHO:\n"
                         + json.dumps(candidate, ensure_ascii=False)
                         + "\n\nFORMATO OBRIGATÓRIO: devolva somente um objeto JSON com a chave slides, "
-                        "contendo exatamente um objeto slide com title, section, bullets, layout e notes. "
+                        "contendo exatamente um objeto slide com title, section, layout, lead, blocks, takeaway e image_query. "
                         f"Preserve exatamente o título {expected_item.get('title', '')!r}. "
-                        f"O campo bullets deve ter exatamente {rule['bullets']} frases completas. "
-                        f"Cada frase precisa ter no mínimo {rule['min']} e no máximo {rule['max']} palavras "
-                        f"(meta: {rule['target']}). Não use rótulos, fragmentos ou frases telegráficas. "
-                        f"As notas devem ter {rule['notes']}, explicar contexto e desenvolver um exemplo. "
+                        f"blocks deve conter exatamente {rule['bullets']} objetos heading/text. "
+                        f"Cada texto deve ter entre {rule['block_min']} e {rule['block_max']} palavras; lead com contexto "
+                        f"e takeaway com {rule['notes']}. Preserve a composição editorial {expected_item.get('layout', 'image_right')}. "
                         "Não repita apenas os tópicos do slide. "
                         + citation_instruction
                         + "\nFontes disponíveis:\n" + source_context[:1800]
@@ -835,8 +918,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                         f"Foco: {batch_outline[0].get('focus', '')}\n"
                         "A resposta anterior não tinha estrutura válida. Gere exatamente UM slide do zero. "
                         "A lista slides deve conter exatamente um elemento objeto; não gere um objeto por tópico. "
-                        f"Esse slide único deve conter exatamente {rule['bullets']} tópicos completos, cada um com "
-                        f"no mínimo {rule['min']} e no máximo {rule['max']} palavras, e notas com {rule['notes']}. "
+                        f"Esse slide único deve conter exatamente {rule['bullets']} blocos com subtítulo e parágrafo "
+                        f"de {rule['block_min']} a {rule['block_max']} palavras, uma abertura e takeaway com {rule['notes']}. "
                         + citation_instruction
                     )
                 if progress:
@@ -906,6 +989,39 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         plan["_checkpoint_path"] = str(checkpoint_path)
         storage.save_project(plan, checkpoint_path)
 
+    if use_web:
+        used_image_titles = set()
+        image_candidates = [
+            (index, slide) for index, slide in enumerate(plan["slides"], 1)
+            if slide.get("image_query")
+            and slide.get("layout") in {"image_right", "image_left", "banner"}
+        ]
+        for index, slide in image_candidates[:10]:
+            _stop_if_cancelled(cancelled, plan, checkpoint_path)
+            if progress:
+                progress(f"Buscando imagem de licença aberta: slide {index}/{len(plan['slides'])}...")
+            filename = f"{clean_name(topic)}-{index}-{uuid.uuid4().hex[:8]}.jpg"
+            destination = storage.ASSETS_DIR / filename
+            try:
+                image = download_commons_image(slide["image_query"], destination)
+            except Exception:
+                image = None
+            if not image or image.get("title") in used_image_titles:
+                try:
+                    destination.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                continue
+            used_image_titles.add(image.get("title"))
+            slide["image_path"] = image.get("path", "")
+            slide["image_credit"] = {
+                "title": image.get("title", ""),
+                "author": image.get("author", ""),
+                "license": image.get("license", ""),
+                "license_url": image.get("license_url", ""),
+                "source_url": image.get("source_url", ""),
+            }
+
     plan.pop("generation_status", None)
     plan.pop("generation_error", None)
     plan.pop("_checkpoint_path", None)
@@ -934,12 +1050,16 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
         f"Profundidade: {depth}\nTítulo exato: {current.get('title','')}\n"
         f"Foco: {current.get('focus','')}\nSeção: {current.get('section','')}\n"
         f"Não repetir estes outros slides: {other_titles}\n"
+        f"Composição obrigatória: {current.get('layout', 'image_right')}\n"
         f"Fontes e trechos: {source_context_text(sources)}\n"
-        f"Retorne JSON {{\"slides\":[{{\"title\":\"...\",\"section\":\"...\",\"bullets\":[...],"
-        "\"layout\":\"standard|cards|comparison|process\",\"notes\":\"...\"}]}}. "
+        f"Retorne JSON {{\"slides\":[{{\"title\":\"...\",\"section\":\"...\","
+        "\"layout\":\"image_right|image_left|banner|three_columns|four_cards|text_focus|split_text\","
+        "\"lead\":\"abertura contextual\",\"blocks\":[{{\"heading\":\"subtítulo\",\"text\":\"parágrafo\"}}],"
+        "\"takeaway\":\"mensagem final\",\"image_query\":\"busca visual ou vazio\"}}]}}. "
         f"Preserve exatamente o título {current.get('title','')!r}. "
-        f"Use exatamente {rule['bullets']} tópicos, com {rule['target']} por tópico. "
-        f"Notas com {rule['notes']}. Seja específico, preciso, contextualizado e não invente fatos. "
+        f"Use {rule['bullets']} blocos explicativos, com {rule['block_min']} a {rule['block_max']} palavras em cada texto. "
+        f"Escreva lead contextual e takeaway com {rule['notes']}. "
+        "Subtítulos específicos, texto em prosa, exemplos e consequências. Não use listas com marcadores. "
         + citation_instruction
     )
     system = "Você é um editor didático. Retorne somente JSON válido, sem markdown."

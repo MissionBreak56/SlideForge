@@ -242,29 +242,39 @@ class ProjectEditor(QDialog):
         self.section = QLineEdit()
         self.title_edit = QLineEdit()
         self.layout_combo = QComboBox()
-        self.layout_combo.addItems(["standard", "cards", "comparison", "process"])
+        self.layout_combo.addItems([
+            "image_right", "image_left", "banner", "three_columns",
+            "four_cards", "text_focus", "split_text",
+        ])
+        self.lead = QPlainTextEdit()
+        self.lead.setPlaceholderText("Parágrafo de abertura que contextualiza o assunto.")
+        self.lead.setMaximumHeight(76)
         self.bullets = QPlainTextEdit()
-        self.bullets.setPlaceholderText("Um tópico por linha. Use frases completas e explicativas.")
-        self.bullets.setMinimumHeight(250)
+        self.bullets.setPlaceholderText(
+            "Um bloco por linha no formato: Subtítulo — parágrafo explicativo."
+        )
+        self.bullets.setMinimumHeight(235)
         self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Notas de apoio para a apresentação oral.")
-        self.notes.setMinimumHeight(110)
+        self.notes.setPlaceholderText("Síntese ou mensagem de destaque para encerrar o slide.")
+        self.notes.setMaximumHeight(85)
         right_layout.addWidget(QLabel("Seção"))
         right_layout.addWidget(self.section)
         right_layout.addWidget(QLabel("Título do slide"))
         right_layout.addWidget(self.title_edit)
         line = QHBoxLayout()
-        line.addWidget(QLabel("Layout visual"))
+        line.addWidget(QLabel("Composição editorial"))
         line.addWidget(self.layout_combo)
         line.addStretch()
         self.regen_button = QPushButton("Regenerar este slide com IA")
         self.regen_button.clicked.connect(self.regenerate_current)
         line.addWidget(self.regen_button)
         right_layout.addLayout(line)
-        right_layout.addWidget(QLabel("Conteúdo  •  um tópico por linha"))
+        right_layout.addWidget(QLabel("Abertura / contexto"))
+        right_layout.addWidget(self.lead)
+        right_layout.addWidget(QLabel("Blocos explicativos  •  subtítulo — parágrafo"))
         right_layout.addWidget(self.bullets, 3)
-        right_layout.addWidget(QLabel("Notas do apresentador"))
-        right_layout.addWidget(self.notes, 1)
+        right_layout.addWidget(QLabel("Mensagem final / destaque"))
+        right_layout.addWidget(self.notes)
         self.editor_status = QLabel("As alterações são aplicadas ao selecionar outro slide ou salvar.")
         self.editor_status.setObjectName("MutedLabel")
         right_layout.addWidget(self.editor_status)
@@ -312,11 +322,22 @@ class ProjectEditor(QDialog):
         item["section"] = self.section.text().strip()
         item["title"] = self.title_edit.text().strip() or "Slide sem título"
         item["layout"] = self.layout_combo.currentText()
-        item["bullets"] = [
-            re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", line).strip()
-            for line in self.bullets.toPlainText().splitlines() if line.strip()
-        ]
-        item["notes"] = self.notes.toPlainText().strip()
+        item["lead"] = self.lead.toPlainText().strip()
+        blocks = []
+        for raw_line in self.bullets.toPlainText().splitlines():
+            line = re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", raw_line).strip()
+            if not line:
+                continue
+            heading, separator, text = line.partition(" — ")
+            if not separator:
+                heading, separator, text = line.partition(": ")
+            if not separator:
+                heading, text = "", line
+            blocks.append({"heading": heading.strip(), "text": text.strip()})
+        item["blocks"] = blocks
+        item["bullets"] = [block["text"] for block in blocks]
+        item["takeaway"] = self.notes.toPlainText().strip()
+        item["notes"] = item["takeaway"]
         row = self.slide_list.item(self.current_index)
         if row:
             row.setText(f"{self.current_index + 1:02d}   {item['title']}")
@@ -331,11 +352,27 @@ class ProjectEditor(QDialog):
         item = self.plan["slides"][index]
         self.section.setText(item.get("section", ""))
         self.title_edit.setText(item.get("title", ""))
-        self.layout_combo.setCurrentText(item.get("layout", "standard"))
-        self.bullets.setPlainText("\n".join(item.get("bullets", [])))
-        self.notes.setPlainText(item.get("notes", ""))
+        legacy_layouts = {
+            "standard": "image_right", "cards": "four_cards",
+            "comparison": "split_text", "process": "three_columns",
+        }
+        layout = legacy_layouts.get(item.get("layout", "image_right"), item.get("layout", "image_right"))
+        self.layout_combo.setCurrentText(layout)
+        self.lead.setPlainText(item.get("lead", ""))
+        blocks = item.get("blocks")
+        if isinstance(blocks, list) and blocks:
+            block_lines = [
+                (str(block.get("heading", "")).strip() + " — " if block.get("heading") else "")
+                + str(block.get("text", "")).strip()
+                for block in blocks if isinstance(block, dict) and block.get("text")
+            ]
+        else:
+            block_lines = list(item.get("bullets", []))
+        self.bullets.setPlainText("\n".join(block_lines))
+        self.notes.setPlainText(item.get("takeaway", item.get("notes", "")))
+        words = sum(word_count(line) for line in block_lines)
         self.editor_status.setText(
-            f"Slide {index + 1} de {len(self.plan['slides'])}  •  {word_count(' '.join(item.get('bullets', [])))} palavras"
+            f"Slide {index + 1} de {len(self.plan['slides'])}  •  {words} palavras nos blocos"
         )
 
     def move_slide(self, delta):
@@ -354,8 +391,20 @@ class ProjectEditor(QDialog):
         self.save_current()
         item = {
             "title": "Novo slide", "section": "Nova seção",
-            "bullets": ["Escreva uma explicação completa.", "Acrescente contexto ou exemplo.", "Explique a consequência ou importância.", "Conecte o tema ao restante da apresentação."],
-            "layout": "standard", "notes": "Inclua aqui informações complementares para a apresentação oral."
+            "lead": "Apresente o contexto e explique por que este assunto merece atenção.",
+            "blocks": [
+                {"heading": "Contexto", "text": "Explique a origem e as condições que ajudam a compreender o assunto."},
+                {"heading": "Desenvolvimento", "text": "Descreva o processo principal e apresente um exemplo concreto."},
+                {"heading": "Consequências", "text": "Mostre os efeitos e relacione o tema ao restante da apresentação."},
+            ],
+            "bullets": [
+                "Explique a origem e as condições que ajudam a compreender o assunto.",
+                "Descreva o processo principal e apresente um exemplo concreto.",
+                "Mostre os efeitos e relacione o tema ao restante da apresentação.",
+            ],
+            "layout": "text_focus",
+            "takeaway": "Finalize com a ideia central que o público deve guardar.",
+            "notes": "Finalize com a ideia central que o público deve guardar.",
         }
         index = max(0, self.current_index + 1)
         self.plan["slides"].insert(index, item)
@@ -378,7 +427,7 @@ class ProjectEditor(QDialog):
         for widget in (
             self.slide_list, self.up_button, self.down_button, self.add_button,
             self.remove_button, self.section, self.title_edit, self.layout_combo,
-            self.bullets, self.notes, self.save_button, self.cancel_button,
+            self.lead, self.bullets, self.notes, self.save_button, self.cancel_button,
             self.export_button, self.regen_button,
         ):
             widget.setEnabled(not busy)
@@ -468,7 +517,7 @@ class CreatePage(QWidget):
         super().__init__()
         self.setObjectName("CreatePage")
         self.settings = settings
-        self.theme = settings.get("theme", "Midnight")
+        self.theme = "Editorial"
         root = QVBoxLayout(self)
         root.setContentsMargins(34, 28, 34, 28)
         root.setSpacing(16)
@@ -545,8 +594,8 @@ class CreatePage(QWidget):
         self.web_search.setChecked(True)
         research_layout.addWidget(self.web_search)
         research_info = QLabel(
-            "Busca geral por páginas, materiais educacionais e referências. Os links serão anexados "
-            "ao PowerPoint; confirme afirmações importantes nas páginas originais."
+            "Busca páginas e referências em texto e procura imagens de licença aberta no Openverse. "
+            "As imagens recebem crédito de autoria, licença e link de origem diretamente no slide."
         )
         research_info.setObjectName("MutedLabel")
         research_info.setWordWrap(True)

@@ -16,7 +16,7 @@ if not exist "runtime\llama\llama-server.exe" (
 )
 
 call ".venv\Scripts\activate.bat"
-python -m PyInstaller --noconfirm --clean SlideForge.spec
+python -m PyInstaller --noconfirm --clean --distpath "dist\SlideForge-2.5.0" --workpath "build\SlideForge-2.5.0" SlideForge.spec
 if errorlevel 1 (
     echo.
     echo FALHA NA COMPILACAO.
@@ -26,5 +26,5 @@ if errorlevel 1 (
 
 echo.
 echo BUILD CONCLUIDO:
-echo %CD%\dist\SlideForge\SlideForge.exe
+echo %CD%\dist\SlideForge-2.5.0\SlideForge\SlideForge.exe
 pause

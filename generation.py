@@ -899,10 +899,16 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                 if len(returned_items) > len(best_items):
                     best_items = returned_items
                     chunk_meta = chunk_outline
-                chunk_errors = validate_outline(
-                    {"slides": chunk_outline.get("slides", []) if isinstance(chunk_outline, dict) else []},
-                    expected_chunk_count,
-                )
+                # Validate and normalize the actual response object. Previously this
+                # used a temporary wrapper: validate_outline truncated that wrapper,
+                # while chunk_outline kept any extra slides and appended them later.
+                validated_chunk = {
+                    "slides": chunk_outline.get("slides", [])
+                    if isinstance(chunk_outline, dict) else []
+                }
+                chunk_errors = validate_outline(validated_chunk, expected_chunk_count)
+                if isinstance(chunk_outline, dict):
+                    chunk_outline["slides"] = validated_chunk.get("slides", [])
                 if not chunk_errors:
                     break
                 last_failure = "; ".join(chunk_errors[:4]) or "O roteiro retornou uma estrutura incompleta."
@@ -966,7 +972,10 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         if chunk_index == 1 and isinstance(chunk_outline, dict):
             outline_title = str(chunk_outline.get("title") or topic).strip()[:120]
             outline_subtitle = str(chunk_outline.get("subtitle") or "").strip()[:220]
-        outline_slides.extend(chunk_outline["slides"])
+        # Defensive global cap: no model response may make the outline exceed
+        # the number of content slides requested by the user.
+        remaining = max(0, count - len(outline_slides))
+        outline_slides.extend(chunk_outline["slides"][:remaining])
 
     # Validate continuity across independently generated chunks. The model may
     # obey uniqueness inside each block but repeat a title/focus from an earlier

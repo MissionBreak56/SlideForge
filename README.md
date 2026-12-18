@@ -10,9 +10,10 @@ Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis
 - Três níveis de profundidade: Equilibrado, Detalhado e Aprofundado.
 - Pesquisa na internet com links de referência.
 - Editor de apresentações, biblioteca local e exportação PPTX.
+- Revisão automática antes da exportação: idioma, repetições, explicações, conclusões, encaixe de texto, imagens e coerência entre slides.
 - Interface clara/escura, com interruptor em Configurações.
 - Inferência local por CPU ou GPU Vulkan via llama.cpp.
-- Offload GPU configurável de 1 a 28 camadas, com verificação dos argumentos reais do servidor.
+- Offload GPU configurável de acordo com o total de camadas lido dos metadados do modelo GGUF selecionado.
 - Minimização para a bandeja do sistema.
 - Botão Cancelar na geração, contexto configurável, modelo GGUF próprio e pesquisa via SearXNG (opcionais).
 - Chave de API guardada no Cofre de Credenciais do Windows (ou no chaveiro do sistema, no Linux).
@@ -24,7 +25,7 @@ A distribuição é compilada em modo onedir. O executável abre diretamente, se
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.5.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.5.0\SlideForge; o EXE depende dos arquivos internos.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.5.5\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.5.5\SlideForge; o EXE depende dos arquivos internos.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).
@@ -61,7 +62,7 @@ Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `r
 - Os testes simulados não substituem uma geração completa com o modelo real.
 
 ## Release
-Envie uma tag `vX.Y.Z` (`git tag v2.3.1 && git push origin v2.3.1`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
+Envie uma tag `vX.Y.Z` (`git tag v2.5.5 && git push origin v2.5.5`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
 
 ## Licença
 MIT (veja `LICENSE`).

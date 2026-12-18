@@ -25,6 +25,7 @@ from themes import THEMES
 from textutils import word_count
 from generation import generate_plan, regenerate_slide, GenerationCancelled
 from pptx_export import make_pptx
+from quality_review import run_presentation_review
 
 def ui_font_family():
     """Primeira fonte de interface disponível (Segoe UI no Windows; Ubuntu/Noto/DejaVu no Linux)."""
@@ -289,6 +290,8 @@ class ProjectEditor(QDialog):
         self.cancel_button = QPushButton("Fechar")
         self.export_button = QPushButton("Exportar PowerPoint")
         self.export_button.setProperty("primary", True)
+        self.export_button.setText("Revisar e exportar")
+        self.export_button.setToolTip("Executa a revisão automática antes de gerar o PowerPoint.")
         self.cancel_button.clicked.connect(self.reject)
         self.export_button.clicked.connect(self.accept_export)
         footer.addWidget(self.cancel_button)
@@ -499,15 +502,103 @@ class ProjectEditor(QDialog):
             answer = QMessageBox.warning(
                 self,
                 "Projeto incompleto",
-                "Este projeto contém apenas os slides que foram concluídos antes da interrupção. "
-                "Revise a quantidade e o conteúdo antes de exportar.\n\nDeseja exportar mesmo assim?",
+                "Este projeto cont\u00e9m apenas os slides que foram conclu\u00eddos antes da interrup\u00e7\u00e3o. "
+                "Revise a quantidade e o conte\u00fado antes de exportar.\n\nDeseja continuar com a revis\u00e3o?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
             self.plan["generation_status"] = "reviewed_partial"
-        self.accept()
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self.set_regeneration_busy(True)
+        self.editor_status.setText("Revis\u00e3o autom\u00e1tica iniciada. O PowerPoint ainda n\u00e3o foi exportado.")
+        self.worker = Worker(run_presentation_review, (self.settings, self.plan))
+        self.worker.done.connect(self.review_completed)
+        self.worker.failed.connect(self.review_failed)
+        self.worker.progress.connect(self.editor_status.setText)
+        self.worker.cancelled.connect(self.review_cancelled)
+        self.worker.start()
+
+    def _review_findings_text(self, findings):
+        lines = []
+        for finding in findings[:40]:
+            severity = str(finding.get("severity", "info")).upper()
+            slide = finding.get("slide")
+            location = f"Slide {slide}" if slide else "Apresenta\u00e7\u00e3o"
+            category = str(finding.get("category", "revis\u00e3o")).capitalize()
+            lines.append(f"[{severity}] {location} - {category}: {finding.get('message', '')}")
+            suggestion = str(finding.get("suggestion", "") or "").strip()
+            if suggestion:
+                lines.append(f"  Sugest\u00e3o: {suggestion}")
+        if len(findings) > 40:
+            lines.append(f"... e mais {len(findings) - 40} apontamentos.")
+        return "\n".join(lines)
+
+    def review_completed(self, report):
+        self.set_regeneration_busy(False)
+        findings = report.get("findings", []) if isinstance(report, dict) else []
+        summary = report.get("summary", {}) if isinstance(report, dict) else {}
+        ai_error = str(report.get("ai_error", "") or "") if isinstance(report, dict) else ""
+        ai_reviewed = bool(report.get("ai_reviewed")) if isinstance(report, dict) else False
+        self.editor_status.setText(
+            f"Revis\u00e3o conclu\u00edda: {len(findings)} apontamentos. "
+            + ("An\u00e1lise sem\u00e2ntica da IA conclu\u00edda." if ai_reviewed else "An\u00e1lise sem\u00e2ntica indispon\u00edvel.")
+        )
+        if not findings and not ai_error:
+            QMessageBox.information(
+                self,
+                "Revis\u00e3o conclu\u00edda",
+                "Nenhum problema evidente foi encontrado nas verifica\u00e7\u00f5es de texto, estrutura, imagens e coer\u00eancia. "
+                "A apresenta\u00e7\u00e3o ser\u00e1 encaminhada para exporta\u00e7\u00e3o.",
+            )
+            self.accept()
+            return
+
+        total_high = int(summary.get("high", 0) or 0)
+        total_warning = int(summary.get("warning", 0) or 0)
+        total_info = int(summary.get("info", 0) or 0)
+        box = QMessageBox(self)
+        box.setWindowTitle("Revis\u00e3o autom\u00e1tica da apresenta\u00e7\u00e3o")
+        box.setIcon(QMessageBox.Icon.Warning if findings else QMessageBox.Icon.Information)
+        if findings:
+            box.setText(f"A revis\u00e3o encontrou {len(findings)} ponto(s) para conferir.")
+            informative = (
+                f"{total_high} priorit\u00e1rio(s), {total_warning} aviso(s) e {total_info} observa\u00e7\u00e3o(\u00f5es). "
+                "Confira os detalhes. Voc\u00ea pode voltar ao editor ou exportar mesmo assim."
+            )
+            if ai_error:
+                informative += "\\n\\nA an\u00e1lise sem\u00e2ntica da IA n\u00e3o foi conclu\u00edda; os apontamentos abaixo s\u00e3o das verifica\u00e7\u00f5es locais."
+            box.setInformativeText(informative)
+            box.setDetailedText(self._review_findings_text(findings))
+        else:
+            box.setText("As verifica\u00e7\u00f5es autom\u00e1ticas foram conclu\u00eddas, mas a an\u00e1lise sem\u00e2ntica da IA n\u00e3o ficou dispon\u00edvel.")
+            box.setInformativeText(ai_error[:700] + "\n\nDeseja exportar mesmo assim?")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        box.button(QMessageBox.StandardButton.Yes).setText("Exportar mesmo assim")
+        box.button(QMessageBox.StandardButton.No).setText("Voltar ao editor")
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self.accept()
+
+    def review_failed(self, error):
+        self.set_regeneration_busy(False)
+        self.editor_status.setText("A revis\u00e3o autom\u00e1tica falhou; o projeto continua aberto.")
+        answer = QMessageBox.warning(
+            self,
+            "Falha na revis\u00e3o",
+            "N\u00e3o foi poss\u00edvel concluir a revis\u00e3o autom\u00e1tica. "
+            "O projeto permanece intacto.\n\n" + str(error)[:1200] + "\n\nDeseja exportar sem a revis\u00e3o?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.accept()
+
+    def review_cancelled(self, message):
+        self.set_regeneration_busy(False)
+        self.editor_status.setText("Revis\u00e3o cancelada. Nenhum arquivo foi exportado.")
 
 class CreatePage(QWidget):
     generate_requested = Signal(dict)

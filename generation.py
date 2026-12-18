@@ -2,6 +2,7 @@
 import json
 import math
 import re
+import unicodedata
 import time
 import uuid
 from datetime import datetime
@@ -136,6 +137,78 @@ def _normalize_text(value):
     return re.sub(r"\W+", " ", str(value or "").casefold()).strip()
 
 
+# The output language is fixed; this is a quality gate, not a user preference.
+LANGUAGE_INSTRUCTION = (
+    "REGRA OBRIGAT\u00d3RIA DE IDIOMA: escreva TODO o conte\u00fado vis\u00edvel da apresenta\u00e7\u00e3o "
+    "exclusivamente em portugu\u00eas do Brasil (pt-BR), com ortografia, acentua\u00e7\u00e3o e "
+    "vocabul\u00e1rio naturais do Brasil. Isso vale para t\u00edtulo, subt\u00edtulo, se\u00e7\u00e3o, foco, "
+    "abertura, subt\u00edtulos dos blocos, par\u00e1grafos e conclus\u00e3o, inclusive em novas "
+    "tentativas e corre\u00e7\u00f5es. Traduza e explique em portugu\u00eas qualquer informa\u00e7\u00e3o "
+    "encontrada em fontes de outros idiomas. N\u00e3o use frases em ingl\u00eas. Preserve em "
+    "outro idioma somente nomes pr\u00f3prios, marcas, nomes oficiais de produtos/obras "
+    "e termos t\u00e9cnicos sem tradu\u00e7\u00e3o consagrada. A consulta de imagem pode usar "
+    "termos de busca em ingl\u00eas, pois n\u00e3o aparece no slide. "
+)
+
+_ENGLISH_STOPWORDS = frozenset("""
+    the and of to in is are was were be been being for with on by from that this
+    these those it its their they them he she we you your can could may might
+    will would should must not but or an at into through about which who what
+    when where how why than then also such while therefore however because
+    there here has have had does did each both all any some many much more most
+    less same other another first second third own very often during after before
+    between across within without nor yet once since until toward towards upon
+    whose whom
+""".split())
+
+_PORTUGUESE_STOPWORDS = frozenset("""
+    de do da dos das e em no na nos nas por para com que se ao aos um uma uns
+    umas seu sua seus suas e como mais menos entre sobre isso esse essa esses
+    essas este esta estes estas aquele aquela aqueles aquelas pela pelo pelas
+    pelos tambem mas ou quando onde porque portanto assim entao ha tem temos
+    podem pode devem deve nao ja apos antes cada muito muita muitos muitas qual
+    quais cuja cujo ainda somente apenas sua suas ser estar esta estao sao foi
+    foram eram era havia houve sendo sido num numa nuns numas
+""".split())
+
+_ENGLISH_HEADING_MARKERS = frozenset("""
+    benefits challenges overview insights takeaways findings framework
+    stakeholders outcomes milestones trends patterns drivers barriers risks
+    opportunities lessons strengths weaknesses recommendations solutions issues
+    evidence approach background conclusion summary introduction growth decline
+    rising falling increasing decreasing shift shifts revolution warming melting
+    drought flooding key main core
+""".split())
+
+
+def _looks_english(value):
+    """Detect clearly English prose and phrases without external packages."""
+    normalized = unicodedata.normalize("NFKD", str(value or "").casefold())
+    normalized = normalized.encode("ascii", "ignore").decode("ascii")
+    words = re.findall(r"[a-z]+", normalized)
+    if len(words) < 2:
+        return False
+
+    english_hits = sum(word in _ENGLISH_STOPWORDS for word in words)
+    portuguese_hits = sum(word in _PORTUGUESE_STOPWORDS for word in words)
+    if portuguese_hits == 0 and any(word in _ENGLISH_HEADING_MARKERS for word in words):
+        return True
+    if len(words) >= 4 and english_hits >= 2:
+        return portuguese_hits == 0 or english_hits >= max(3, portuguese_hits * 1.6)
+    return False
+
+
+def _language_errors(fields, context):
+    errors = []
+    for field_name, value in fields:
+        if value and _looks_english(value):
+            errors.append(
+                f"{context}: o campo '{field_name}' parece estar em ingl\u00eas; "
+                "reescreva integralmente em portugu\u00eas do Brasil (pt-BR)."
+            )
+    return errors
+
+
 def _shorten(text, limit):
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     if len(text) <= limit:
@@ -210,6 +283,10 @@ def validate_outline(data, count):
     errors = []
     if not isinstance(data, dict):
         return ["A resposta do roteiro não é um objeto JSON."]
+    errors.extend(_language_errors(
+        [("t\u00edtulo", data.get("title")), ("subt\u00edtulo", data.get("subtitle"))],
+        "Apresenta\u00e7\u00e3o",
+    ))
     slides = data.get("slides")
     # Some local models encode one requested slide as an object, not an array.
     # Normalize this unambiguous single-item response before validation.
@@ -248,6 +325,10 @@ def validate_outline(data, count):
             if key in focuses:
                 errors.append(f"Slide {i}: foco repetido.")
             focuses.add(key)
+        errors.extend(_language_errors(
+            [("t\u00edtulo", title), ("se\u00e7\u00e3o", item.get("section")), ("foco", focus)],
+            f"Slide {i}",
+        ))
         layout = str(item.get("layout", "image_right")).strip().lower()
         if layout in LEGACY_LAYOUTS:
             layout = LEGACY_LAYOUTS[layout]
@@ -477,6 +558,19 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
             errors.append(
                 f"Slide {i}: mensagem de fechamento precisa conter pelo menos {minimum_sentences} frases completas."
             )
+
+        language_fields = [
+            ("t\u00edtulo", slide.get("title")),
+            ("se\u00e7\u00e3o", slide.get("section")),
+            ("abertura", slide.get("lead")),
+            ("conclus\u00e3o", slide.get("takeaway")),
+        ]
+        for block_index, block in enumerate(blocks, 1):
+            language_fields.extend([
+                (f"subt\u00edtulo do bloco {block_index}", block.get("heading")),
+                (f"texto do bloco {block_index}", block.get("text")),
+            ])
+        errors.extend(_language_errors(language_fields, f"Slide {i}"))
     return errors
 
 
@@ -681,7 +775,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
     if progress:
         progress("Planejando a sequência didática e a ordem dos slides...")
     outline_system = (
-        "Você é um editor-chefe de apresentações. Retorne somente JSON válido no formato "
+        LANGUAGE_INSTRUCTION
+        + "Você é um editor-chefe de apresentações. Retorne somente JSON válido no formato "
         "{\"title\":\"...\",\"subtitle\":\"...\",\"slides\":[{\"title\":\"...\","
         "\"section\":\"...\",\"focus\":\"...\",\"layout\":\"image_right|image_left|banner|three_columns|four_cards|text_focus|split_text\"}]}. "
         "Crie uma narrativa progressiva, sem repetição, com introdução, desenvolvimento e síntese. "
@@ -717,7 +812,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         ),
     }.get(presentation_type, "Mantenha uma narrativa coerente e adequada ao público.")
     outline_base_prompt = (
-        f"Tema: {topic}\nPúblico: {audience}\nTipo: {presentation_type}\n"
+        LANGUAGE_INSTRUCTION + "\n"
+        + f"Tema: {topic}\nPúblico: {audience}\nTipo: {presentation_type}\n"
         f"Orientação específica do formato: {presentation_guidance}\n"
         f"Quantidade total obrigatória: {count} slides de conteúdo.\nProfundidade: {depth}.\n"
         f"Orientações: {extra or 'Nenhuma'}\n"
@@ -987,7 +1083,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             if start + 1 < len(outline_slides) else "Síntese e encerramento"
         )
         batch_prompt = (
-            f"Tema: {topic}. Público: {audience}. Tipo: {presentation_type}.\n"
+            LANGUAGE_INSTRUCTION + "\n"
+            + f"Tema: {topic}. Público: {audience}. Tipo: {presentation_type}.\n"
             f"Formato: {presentation_guidance}\n"
             f"Profundidade: {depth}. Instruções adicionais: {extra or 'Nenhuma'}.\n"
             f"Contexto narrativo: o slide anterior foi '{previous_title}' e o próximo será '{next_title}'.\n"
@@ -1192,7 +1289,8 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
         "Não inclua marcadores de citação [n], pois não há fontes externas."
     )
     prompt = (
-        f"Tema: {plan.get('topic','')}\nPúblico: {plan.get('audience','')}\n"
+        LANGUAGE_INSTRUCTION + "\n"
+        + f"Tema: {plan.get('topic','')}\nPúblico: {plan.get('audience','')}\n"
         f"Profundidade: {depth}\nTítulo exato: {current.get('title','')}\n"
         f"Foco: {current.get('focus','')}\nSeção: {current.get('section','')}\n"
         f"Não repetir estes outros slides: {other_titles}\n"
@@ -1208,7 +1306,7 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
         "Subtítulos específicos, texto em prosa, exemplos e consequências. Não use listas com marcadores. "
         + citation_instruction
     )
-    system = "Você é um editor didático. Retorne somente JSON válido, sem markdown."
+    system = LANGUAGE_INSTRUCTION + "\n" + "Você é um editor didático. Retorne somente JSON válido, sem markdown."
     errors = []
     for attempt in range(3):
         _stop_if_cancelled(cancelled)

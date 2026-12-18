@@ -1,8 +1,9 @@
-## SlideForge 2.5.3
+## SlideForge 2.5.4
 
-### Correção: quantidade exata de slides no roteiro
-- Corrigida a normalização de respostas com slides excedentes: a lista efetivamente validada agora é a mesma lista usada no planejamento.
-- Adicionada uma proteção global para impedir que respostas da IA ultrapassem a quantidade solicitada.
-- Incluído teste de regressão para o caso de 9 slides solicitados com um item extra no último bloco.
+### Modelo GGUF e camadas de GPU identificados dinamicamente
+- O campo "Modelo" passa a exibir o nome do GGUF selecionado no modo local, sem substituir o identificador salvo para provedores online.
+- A leitura dos metadados GGUF identifica nome, arquitetura e quantidade real de camadas Transformer.
+- O limite do controle de offload e os indicadores de execução passam a usar o total do modelo selecionado; quando o GGUF não informa esse dado, a interface deixa o total como desconhecido em vez de assumir 28.
+- A inicialização do servidor local também respeita o limite detectado para o GGUF personalizado.
 
 Veja as mudanças anteriores em CHANGELOG.md.

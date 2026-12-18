@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 from local_ai import (
     stop_local_server, list_gpu_devices, server_state,
-    GPU_MAX_LAYERS, MIN_CTX_SIZE, MAX_CTX_SIZE,
+    GPU_MAX_LAYERS, MAX_GPU_LAYERS, MIN_CTX_SIZE, MAX_CTX_SIZE, inspect_gguf_model,
 )
 import storage
 from storage import (
@@ -862,7 +862,10 @@ class SettingsPage(QWidget):
         self.mode.addItems(["Local (IA integrada)", "Online (API compatível)"])
         self.mode.setCurrentText(settings.get("mode", "Local (IA integrada)"))
         self.url = QLineEdit(settings.get("url", ""))
-        self.model = QLineEdit(settings.get("model", "Qwen2.5-7B-Instruct (Q4_K_M)"))
+        self._api_model = str(settings.get("model", "Qwen2.5-7B-Instruct (Q4_K_M)"))
+        self.model_layer_count = GPU_MAX_LAYERS
+        self.model_display_name = self._api_model
+        self.model = QLineEdit(self._api_model)
         self.key = QLineEdit(settings.get("key", ""))
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("Modo de IA", self.mode)
@@ -897,23 +900,22 @@ class SettingsPage(QWidget):
         self.gpu_device.addItem("Detecção automática", "")
         saved_gpu_device = str(settings.get("gpu_device", ""))
         self.gpu_layers = QSpinBox()
-        self.gpu_layers.setRange(1, GPU_MAX_LAYERS)
-        self.gpu_layers.setValue(max(1, min(GPU_MAX_LAYERS, int(settings.get("gpu_layers", 8) or 8))))
+        # Start wide enough for any custom GGUF; update_model_identity narrows
+        # the control only after reading the selected model's actual metadata.
+        self.gpu_layers.setRange(1, MAX_GPU_LAYERS)
+        self.gpu_layers.setValue(max(1, min(MAX_GPU_LAYERS, int(settings.get("gpu_layers", 8) or 8))))
         self.gpu_layers.setSuffix(" camadas")
         self.gpu_layers.setMinimumHeight(42)
         self.gpu_layers.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.gpu_layers.setToolTip(
-            "Número de camadas Transformer do Qwen 7B que o llama.cpp tenta manter na VRAM. "
-            "Mais camadas podem reduzir o trabalho da CPU, mas consomem mais memória de vídeo."
+            "Quantidade de camadas Transformer do modelo GGUF selecionado que o llama.cpp "
+            "tenta manter na VRAM. Mais camadas consomem mais memória de vídeo."
         )
         self.offload_help = QLabel(
-            "O que significa: o Qwen2.5 7B possui 28 camadas Transformer. "
-            "1–4 camadas = teste conservador; 8 = divisão entre GPU e CPU; "
-            "28 = tenta transferir todas as camadas Transformer para a GPU. "
-            "Quanto maior o valor, maior o uso de VRAM. Se faltar memória, a inicialização "
-            "pode falhar. O restante do programa e a interface do sistema continuam separados "
-            "da inferência. Zero camadas significa CPU. Depois de escolher o valor, clique em "
-            "Salvar configurações; somente então ele será aplicado na próxima geração local."
+            "O offload define quantas camadas Transformer do modelo selecionado serão mantidas "
+            "na VRAM. O restante permanece na CPU. Mais camadas podem acelerar a inferência, "
+            "mas consomem mais memória de vídeo. A quantidade total é lida dos metadados GGUF. "
+            "Salve a configuração para aplicar a alteração na próxima geração local."
         )
         self.offload_help.setObjectName("MutedLabel")
         self.offload_help.setWordWrap(True)
@@ -953,7 +955,7 @@ class SettingsPage(QWidget):
         self.ctx_size.setMinimumHeight(42)
         self.ctx_size.setToolTip(
             "Tamanho do contexto do llama.cpp. Valores maiores aceitam mais texto, "
-            "mas consomem mais memória. O padrão (8192) funciona bem para o Qwen 7B."
+            "mas consomem mais memória."
         )
         self.model_path = QLineEdit(settings.get("model_path", ""))
         self.model_path.setPlaceholderText("Vazio = Qwen2.5-7B-Instruct baixado automaticamente")
@@ -963,6 +965,7 @@ class SettingsPage(QWidget):
         model_row = QHBoxLayout()
         model_row.addWidget(self.model_path, 1)
         model_row.addWidget(browse_model)
+        self.model_path.editingFinished.connect(self.update_model_identity)
         self.searxng_url = QLineEdit(settings.get("searxng_url", ""))
         self.searxng_url.setPlaceholderText("Opcional: https://sua-instancia-searxng (vazio = DuckDuckGo)")
         self.searxng_url.setToolTip(
@@ -1003,6 +1006,7 @@ class SettingsPage(QWidget):
         self.mode.currentTextChanged.connect(self.mode_changed)
         self.backend.currentIndexChanged.connect(self.backend_changed)
         self.mode_changed(self.mode.currentText())
+        self.update_model_identity()
         self.backend_changed()
         self.backend.currentIndexChanged.connect(self.update_acceleration_state)
         self.gpu_layers.valueChanged.connect(self.update_acceleration_state)
@@ -1015,6 +1019,45 @@ class SettingsPage(QWidget):
         )
         if path:
             self.model_path.setText(path)
+            self.update_model_identity()
+
+    def update_model_identity(self):
+        """Synchronize the visible model name and offload limit with the selected GGUF."""
+        selected_path = self.model_path.text().strip()
+        info = inspect_gguf_model(selected_path) if selected_path else inspect_gguf_model("")
+        self.model_display_name = str(info.get("name") or "Modelo GGUF personalizado")
+        self.model_layer_count = info.get("layers")
+        if self.model_layer_count is None and not selected_path:
+            self.model_layer_count = GPU_MAX_LAYERS
+        local = self.mode.currentText().startswith("Local")
+        if local:
+            self.model.setText(self.model_display_name)
+            self.model.setReadOnly(True)
+            self.model.setToolTip(selected_path or "Modelo Qwen2.5-7B integrado do SlideForge")
+        else:
+            self.model.setReadOnly(False)
+            self.model.setToolTip("Identificador do modelo fornecido pela API.")
+        layer_limit = self.model_layer_count or MAX_GPU_LAYERS
+        current_layers = self.gpu_layers.value()
+        self.gpu_layers.setRange(1, max(1, int(layer_limit)))
+        if current_layers > layer_limit:
+            self.gpu_layers.setValue(int(layer_limit))
+        if self.model_layer_count:
+            self.offload_help.setText(
+                f"Modelo detectado: {self.model_display_name}. "
+                f"Arquitetura com {self.model_layer_count} camadas Transformer. "
+                "O offload define quantas camadas ser\u00e3o carregadas na VRAM; "
+                "o restante permanece na CPU. Valores maiores consomem mais mem\u00f3ria de v\u00eddeo. "
+                "Salve para aplicar a configura\u00e7\u00e3o na pr\u00f3xima gera\u00e7\u00e3o local."
+            )
+        else:
+            self.offload_help.setText(
+                f"Modelo selecionado: {self.model_display_name}. "
+                "N\u00e3o foi poss\u00edvel ler o total de camadas dos metadados GGUF. "
+                "O controle permite ajustar o offload, mas o total aparecer\u00e1 como desconhecido. "
+                "Valores maiores consomem mais VRAM. Salve para aplicar na pr\u00f3xima gera\u00e7\u00e3o local."
+            )
+        self.update_acceleration_state()
 
     def start_gpu_scan(self):
         if self._gpu_scan_done:
@@ -1059,20 +1102,21 @@ class SettingsPage(QWidget):
     def update_acceleration_state(self, *_):
         local = self.mode.currentText().startswith("Local")
         if not local:
-            message = "IA online selecionada • aceleração local não será utilizada."
+            message = "IA online selecionada - aceleração local não será utilizada."
         elif self.backend.currentData() == "GPU":
+            total = self.model_layer_count if self.model_layer_count else "desconhecido"
             message = (
-                f"Configuração atual: GPU Vulkan • "
-                f"{self.gpu_layers.value()} de {GPU_MAX_LAYERS} camadas solicitadas para a VRAM."
+                f"Configuração atual: GPU Vulkan - "
+                f"{self.gpu_layers.value()} de {total} camadas solicitadas para a VRAM."
             )
         else:
-            message = "Configuração atual: CPU • inferência sem offload para a GPU."
+            message = "Configuração atual: CPU - inferência sem offload para a GPU."
         self.acceleration_state.setText(message)
 
     def mode_changed(self, value):
         local = value.startswith("Local")
         self.url.setEnabled(not local)
-        self.model.setEnabled(not local)
+        self.model.setEnabled(True)
         self.key.setEnabled(not local)
         self.backend.setEnabled(local)
         if self._gpu_scan_done:
@@ -1084,9 +1128,14 @@ class SettingsPage(QWidget):
         self.ctx_size.setEnabled(local)
         self.model_path.setEnabled(local)
         if local:
+            if not self.model.isReadOnly():
+                self._api_model = self.model.text().strip() or self._api_model
             self.url.setText("")
-            self.model.setText("Qwen2.5-7B-Instruct (Q4_K_M)")
             self.key.clear()
+            self.update_model_identity()
+        else:
+            self.model.setReadOnly(False)
+            self.model.setText(self._api_model)
 
     def backend_changed(self, *_):
         use_gpu = self.backend.currentData() == "GPU"
@@ -1112,10 +1161,13 @@ class SettingsPage(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
+        if not local:
+            self._api_model = self.model.text().strip()
+        self.update_model_identity()
         self.save_requested.emit({
             "mode": self.mode.currentText(),
             "url": self.url.text().strip() if not local else "",
-            "model": self.model.text().strip() if not local else "Qwen2.5-7B-Instruct (Q4_K_M)",
+            "model": self._api_model,
             "key": self.key.text().strip() if not local else "",
             "inference_backend": backend,
             "gpu_layers": self.gpu_layers.value(),
@@ -1258,7 +1310,7 @@ class Window(QMainWindow):
         self.runtime_status = QLabel()
         self.runtime_status.setObjectName("BackendStatus")
         self.runtime_status.setWordWrap(True)
-        self.runtime_status.setMinimumHeight(76)
+        self.runtime_status.setMinimumHeight(100)
         status_layout.addWidget(self.runtime_status)
         side.addWidget(self.sidebar_status)
 
@@ -1276,6 +1328,8 @@ class Window(QMainWindow):
         self.stack.currentChanged.connect(self.page_changed)
         self._active_backend = None
         self._active_gpu_layers = 0
+        self._active_model_layer_count = None
+        self._active_model_name = ""
         self._active_mode = None
         self._backend_activity = ""
         self.refresh_backend_indicator()
@@ -1301,21 +1355,36 @@ class Window(QMainWindow):
             )
         if layers is None:
             layers = page.gpu_layers.value() if page is not None else self.settings.get("gpu_layers", 8)
+        model_name = (
+            page.model_display_name if page is not None
+            else inspect_gguf_model(self.settings.get("model_path", ""))["name"]
+        )
+        model_layer_count = (
+            page.model_layer_count if page is not None
+            else inspect_gguf_model(self.settings.get("model_path", ""))["layers"]
+        )
+        if model_layer_count is None and not self.settings.get("model_path"):
+            model_layer_count = GPU_MAX_LAYERS
         if mode is None:
             mode = page.mode.currentText() if page is not None else self.settings.get("mode", "Local (IA integrada)")
         backend = str(backend or "CPU").upper()
         local = str(mode).startswith("Local")
-        layers = max(1, min(GPU_MAX_LAYERS, int(layers or 8)))
+        if not local:
+            model_name = page.model.text().strip() if page is not None else str(self.settings.get("model", "API"))
+            model_layer_count = None
+        layer_limit = model_layer_count or MAX_GPU_LAYERS
+        layers = max(1, min(layer_limit, int(layers or 8)))
+        layer_total_label = str(model_layer_count) if model_layer_count else "?"
         if not local:
             text = "IA online selecionada" + chr(10) + "CPU/GPU local não utilizada"
         elif backend == "GPU":
-            text = "GPU Vulkan selecionada" + chr(10) + f"Offload: {layers}/{GPU_MAX_LAYERS} camadas"
+            text = "GPU Vulkan selecionada" + chr(10) + f"Offload: {layers}/{layer_total_label} camadas"
         else:
             text = "CPU selecionada" + chr(10) + "Offload: 0 camadas • GPU desativada"
 
         saved_backend = str(self.settings.get("inference_backend", "CPU")).upper()
         saved_mode = str(self.settings.get("mode", "Local (IA integrada)"))
-        saved_layers = max(1, min(GPU_MAX_LAYERS, int(self.settings.get("gpu_layers", 8) or 8)))
+        saved_layers = max(1, min(layer_limit, int(self.settings.get("gpu_layers", 8) or 8)))
         if local and (backend != saved_backend or str(mode) != saved_mode or (backend == "GPU" and layers != saved_layers)):
             text += chr(10) + "Alteração ainda não salva"
         elif local:
@@ -1325,7 +1394,7 @@ class Window(QMainWindow):
             "IA local • GPU Vulkan" if backend == "GPU" else "IA local • CPU"
         )
         if local and backend == "GPU":
-            selected_mode += f" • {layers}/{GPU_MAX_LAYERS} camadas"
+            selected_mode += f" - {layers}/{layer_total_label} camadas"
 
         if self._active_mode == "Online":
             active_line = "Última execução iniciada: Online (API compatível)"
@@ -1333,11 +1402,12 @@ class Window(QMainWindow):
             active = "GPU Vulkan" if self._active_backend == "GPU" else "CPU"
             active_line = f"Última execução iniciada: IA local • {active}"
             if self._active_backend == "GPU":
-                active_line += f" • {self._active_gpu_layers}/{GPU_MAX_LAYERS} camadas"
+                active_total = getattr(self, "_active_model_layer_count", None)
+                active_line += f" - {self._active_gpu_layers}/{active_total or chr(63)} camadas"
         else:
             active_line = "Execução nesta sessão: ainda não iniciada"
 
-        lines = [f"MECANISMO SELECIONADO: {selected_mode}", active_line]
+        lines = [f"MECANISMO SELECIONADO: {selected_mode}", f"MODELO: {model_name}", active_line]
         if local and (backend != saved_backend or str(mode) != saved_mode or (backend == "GPU" and layers != saved_layers)):
             lines.append("Alteração não salva")
         elif not local and str(mode) != saved_mode:
@@ -1464,12 +1534,13 @@ class Window(QMainWindow):
         self.settings.setdefault("ui_theme", "light")
         save_settings(self.settings)
         if str(self.settings.get("inference_backend", "CPU")).upper() == "GPU":
+            total = self.settings_page.model_layer_count or "desconhecido"
             self._backend_activity = (
-                f"Offload salvo: {self.settings.get('gpu_layers', 8)}/{GPU_MAX_LAYERS} camadas; "
+                f"Offload salvo: {self.settings.get('gpu_layers', 8)}/{total} camadas; "
                 "será aplicado na próxima geração local."
             )
         else:
-            self._backend_activity = "Preferência salva • será aplicada na próxima geração."
+            self._backend_activity = "Preferência salva - será aplicada na próxima geração."
         self.refresh_backend_indicator(
             backend=self.settings.get("inference_backend", "CPU"),
             layers=self.settings.get("gpu_layers", 8),
@@ -1494,6 +1565,11 @@ class Window(QMainWindow):
         self._active_mode = (
             "Local" if str(self.settings.get("mode", "")).startswith("Local") else "Online"
         )
+        active_info = inspect_gguf_model(self.settings.get("model_path", ""))
+        self._active_model_name = active_info["name"]
+        self._active_model_layer_count = active_info["layers"]
+        if not self.settings.get("model_path"):
+            self._active_model_layer_count = GPU_MAX_LAYERS
         self._sync_backend_state()
 
         def on_progress(message):
@@ -1534,6 +1610,8 @@ class Window(QMainWindow):
         if state["running"]:
             backend = state["backend"]
             layers = state["layers"] if backend == "GPU" else 0
+            self._active_model_name = state.get("model_name") or self._active_model_name
+            self._active_model_layer_count = state.get("model_layers") or self._active_model_layer_count
             activity = "Servidor local ativo."
         else:
             backend, layers = None, 0

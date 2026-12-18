@@ -61,7 +61,9 @@ def load_settings():
     if not isinstance(settings, dict):
         settings = {}
     if str(settings.get("mode", "")).startswith("Local"):
-        settings.update({"mode": "Local (IA integrada)", "url": "", "model": "Qwen2.5-7B-Instruct (Q4_K_M)", "key": ""})
+        # Keep the last API model identifier while local mode is selected.
+        # The visible local model name is derived from model_path in SettingsPage.
+        settings.update({"mode": "Local (IA integrada)", "url": "", "key": ""})
     settings.setdefault("mode", "Local (IA integrada)")
     settings.setdefault("url", "")
     settings.setdefault("model", "Qwen2.5-7B-Instruct (Q4_K_M)")

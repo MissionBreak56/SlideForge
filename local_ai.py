@@ -5,6 +5,7 @@ import re
 import os
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -27,7 +28,8 @@ MODEL_BASE = "https://huggingface.co/" + MODEL_REPO + "/resolve/main/"
 RUNTIME_RELATIVE = Path("runtime") / "llama"
 IS_WINDOWS = os.name == "nt"
 SERVER_NAME = "llama-server.exe" if IS_WINDOWS else "llama-server"
-GPU_MAX_LAYERS = 28          # camadas Transformer do Qwen2.5-7B
+GPU_MAX_LAYERS = 28          # limite do modelo local padrao (Qwen2.5-7B)
+MAX_GPU_LAYERS = 1024       # limite seguro para modelos GGUF personalizados
 DEFAULT_CTX_SIZE = 8192
 MIN_CTX_SIZE, MAX_CTX_SIZE = 2048, 32768
 MAX_LOG_BYTES = 5 * 1024 * 1024
@@ -40,7 +42,112 @@ _SERVER_GPU_LAYERS = 0
 _SERVER_GPU_DEVICE = ""
 _SERVER_CTX = DEFAULT_CTX_SIZE
 _SERVER_MODEL = ""
+_SERVER_MODEL_NAME = ""
+_SERVER_MODEL_LAYERS = None
 _REMOTE_HASHES = None
+
+
+def _gguf_string(handle):
+    raw = handle.read(8)
+    if len(raw) != 8:
+        raise ValueError("GGUF string length truncated")
+    size = struct.unpack("<Q", raw)[0]
+    if size > 64 * 1024 * 1024:
+        raise ValueError("GGUF string is too large")
+    value = handle.read(size)
+    if len(value) != size:
+        raise ValueError("GGUF string truncated")
+    return value.decode("utf-8", errors="replace")
+
+
+def _gguf_skip_value(handle, value_type, depth=0):
+    """Skip a GGUF metadata value without loading tokenizer arrays into memory."""
+    fixed_sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    if value_type in fixed_sizes:
+        handle.seek(fixed_sizes[value_type], 1)
+        return
+    if value_type == 8:
+        raw = handle.read(8)
+        if len(raw) != 8:
+            raise ValueError("GGUF string length truncated")
+        size = struct.unpack("<Q", raw)[0]
+        handle.seek(size, 1)
+        return
+    if value_type != 9 or depth > 2:
+        raise ValueError(f"Unsupported GGUF metadata type: {value_type}")
+    header = handle.read(12)
+    if len(header) != 12:
+        raise ValueError("GGUF array header truncated")
+    item_type, count = struct.unpack("<IQ", header)
+    if count > 10_000_000:
+        raise ValueError("GGUF metadata array is too large")
+    if item_type in fixed_sizes:
+        handle.seek(fixed_sizes[item_type] * count, 1)
+    elif item_type == 8:
+        for _ in range(count):
+            raw = handle.read(8)
+            if len(raw) != 8:
+                raise ValueError("GGUF array string length truncated")
+            handle.seek(struct.unpack("<Q", raw)[0], 1)
+    else:
+        for _ in range(count):
+            _gguf_skip_value(handle, item_type, depth + 1)
+
+
+def _gguf_scalar(handle, value_type):
+    formats = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i",
+               6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
+    fmt = formats.get(value_type)
+    if fmt is None:
+        raise ValueError(f"GGUF metadata type {value_type} is not numeric")
+    raw = handle.read(struct.calcsize(fmt))
+    if len(raw) != struct.calcsize(fmt):
+        raise ValueError("GGUF numeric value truncated")
+    return struct.unpack(fmt, raw)[0]
+
+
+def inspect_gguf_model(path):
+    """Read model name, architecture and Transformer block count from GGUF metadata."""
+    model_path = Path(str(path or "")).expanduser() if path else None
+    fallback_name = model_path.stem if model_path and model_path.name else "Qwen2.5-7B-Instruct (Q4_K_M)"
+    result = {"name": fallback_name, "architecture": "", "layers": None}
+    if model_path is None or not model_path.is_file():
+        if not str(path or "").strip():
+            result["layers"] = GPU_MAX_LAYERS
+        return result
+    try:
+        with model_path.open("rb") as handle:
+            if handle.read(4) != b"GGUF":
+                return result
+            header = handle.read(20)
+            if len(header) != 20:
+                return result
+            version, _tensor_count, metadata_count = struct.unpack("<IQQ", header)
+            if version not in (2, 3, 4) or metadata_count > 100_000:
+                return result
+            for _ in range(metadata_count):
+                key = _gguf_string(handle)
+                raw_type = handle.read(4)
+                if len(raw_type) != 4:
+                    raise ValueError("GGUF metadata type truncated")
+                value_type = struct.unpack("<I", raw_type)[0]
+                if key == "general.name" and value_type == 8:
+                    name = _gguf_string(handle).strip()
+                    if name:
+                        result["name"] = name
+                elif key == "general.architecture" and value_type == 8:
+                    result["architecture"] = _gguf_string(handle).strip()
+                elif key.endswith(".block_count") and value_type in (0, 1, 2, 3, 4, 5, 10, 11):
+                    count = int(_gguf_scalar(handle, value_type))
+                    if 0 < count <= MAX_GPU_LAYERS:
+                        result["layers"] = count
+                else:
+                    _gguf_skip_value(handle, value_type)
+                if result["architecture"] and result["layers"]:
+                    break
+    except (OSError, ValueError, struct.error):
+        return result
+    return result
 
 
 def resource_dir():
@@ -274,6 +381,7 @@ def _wait_ready(process, port=CPU_PORT, timeout=180):
 
 def stop_local_server():
     global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE, _SERVER_CTX, _SERVER_MODEL
+    global _SERVER_MODEL_NAME, _SERVER_MODEL_LAYERS
     if _SERVER is not None:
         try:
             _SERVER.terminate()
@@ -289,6 +397,8 @@ def stop_local_server():
     _SERVER_GPU_DEVICE = ""
     _SERVER_CTX = DEFAULT_CTX_SIZE
     _SERVER_MODEL = ""
+    _SERVER_MODEL_NAME = ""
+    _SERVER_MODEL_LAYERS = None
 
 
 def server_state():
@@ -299,6 +409,8 @@ def server_state():
         "layers": _SERVER_GPU_LAYERS,
         "device": _SERVER_GPU_DEVICE,
         "ctx_size": _SERVER_CTX,
+        "model_name": _SERVER_MODEL_NAME,
+        "model_layers": _SERVER_MODEL_LAYERS,
     }
 
 
@@ -501,6 +613,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
                         ctx_size=DEFAULT_CTX_SIZE, model_path=""):
     """Start the local inference server and verify that the requested offload is active."""
     global _SERVER, _SERVER_BACKEND, _SERVER_GPU_LAYERS, _SERVER_GPU_DEVICE, _SERVER_CTX, _SERVER_MODEL
+    global _SERVER_MODEL_NAME, _SERVER_MODEL_LAYERS
 
     try:
         selected_ctx = int(ctx_size or DEFAULT_CTX_SIZE)
@@ -512,7 +625,11 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
         raise RuntimeError(f"O arquivo de modelo personalizado não foi encontrado: {custom_model}")
 
     selected_backend = "GPU" if str(backend).strip().upper() in ("GPU", "VULKAN") else "CPU"
-    selected_layers = max(1, min(GPU_MAX_LAYERS, int(gpu_layers or 8))) if selected_backend == "GPU" else 0
+    model_info = inspect_gguf_model(custom_model) if custom_model else inspect_gguf_model("")
+    model_name = model_info["name"]
+    model_layers = model_info["layers"]
+    layer_limit = model_layers or MAX_GPU_LAYERS
+    selected_layers = max(1, min(layer_limit, int(gpu_layers or 8))) if selected_backend == "GPU" else 0
     selected_device = str(gpu_device or "").strip() if selected_backend == "GPU" else ""
     port = GPU_PORT if selected_backend == "GPU" else CPU_PORT
 
@@ -537,7 +654,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
         if progress:
             progress(
                 f"GPU selecionada: {selected_label}. "
-                f"Offload solicitado: {selected_layers}/{GPU_MAX_LAYERS} camadas."
+                f"Offload solicitado: {selected_layers}/{model_layers or chr(63)} camadas."
             )
 
     if _SERVER is not None and _SERVER.poll() is None:
@@ -557,7 +674,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             if progress:
                 progress(
                     f"Servidor local ativo com configuração verificada: "
-                    f"{selected_layers}/{GPU_MAX_LAYERS} camadas."
+                    f"{selected_layers}/{model_layers or chr(63)} camadas."
                 )
             return f"http://127.0.0.1:{port}/v1"
         stop_local_server()
@@ -575,13 +692,15 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
                     if progress:
                         progress(
                             "Reutilizando o servidor local de IA "
-                            f"(configuração verificada): {selected_layers}/{GPU_MAX_LAYERS} camadas."
+                            f"(configuração verificada): {selected_layers}/{model_layers or chr(63)} camadas."
                         )
                     _SERVER_BACKEND = selected_backend
                     _SERVER_GPU_LAYERS = selected_layers
                     _SERVER_GPU_DEVICE = selected_device
                     _SERVER_CTX = selected_ctx
                     _SERVER_MODEL = custom_model
+                    _SERVER_MODEL_NAME = model_name
+                    _SERVER_MODEL_LAYERS = model_layers
                     return f"http://127.0.0.1:{port}/v1"
 
                 if not _stop_owned_existing_server(existing, progress):
@@ -619,7 +738,7 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             "--device", selected_device,
             "--n-gpu-layers", str(selected_layers),
         ]
-        label = f"GPU Vulkan ({selected_device}, {selected_layers}/{GPU_MAX_LAYERS} camadas)"
+        label = f"GPU Vulkan ({selected_device}, {selected_layers}/{model_layers or chr(63)} camadas)"
     else:
         acceleration = ["--n-gpu-layers", "0"]
         label = "CPU seguro (GPU desativada)"
@@ -667,6 +786,8 @@ def ensure_local_server(progress=None, backend="CPU", gpu_layers=8, gpu_device="
             _SERVER_GPU_DEVICE = selected_device
             _SERVER_CTX = selected_ctx
             _SERVER_MODEL = custom_model
+            _SERVER_MODEL_NAME = model_name
+            _SERVER_MODEL_LAYERS = model_layers
             atexit.register(stop_local_server)
             if progress:
                 progress(f"IA integrada pronta: {label}")

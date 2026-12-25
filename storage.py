@@ -2,6 +2,7 @@
 import json
 import re
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -101,6 +102,55 @@ def save_settings(settings):
 def clean_name(value):
     value = re.sub(r"[^\w -]", "", str(value), flags=re.UNICODE).strip()
     return (value[:70] or "Apresentacao").replace(" ", "_")
+
+
+def import_local_image(source_path, max_bytes=20 * 1024 * 1024, max_pixels=40_000_000):
+    """Valida e copia uma imagem escolhida pelo usuário para os assets do SlideForge."""
+    from PIL import Image, ImageOps
+
+    source = Path(source_path).expanduser()
+    if not source.is_file():
+        raise ValueError("O arquivo de imagem selecionado não existe.")
+    if source.stat().st_size <= 0 or source.stat().st_size > max_bytes:
+        raise ValueError("A imagem precisa ter até 20 MB.")
+    try:
+        with Image.open(source) as probe:
+            image_format = str(probe.format or "").upper()
+            width, height = probe.size
+            if image_format not in {"JPEG", "PNG", "WEBP"}:
+                raise ValueError("Formato não suportado. Use JPG, PNG ou WebP.")
+            if width < 1 or height < 1 or width * height > max_pixels:
+                raise ValueError("A resolução da imagem excede o limite de 40 megapixels.")
+            probe.verify()
+        with Image.open(source) as opened:
+            image = ImageOps.exif_transpose(opened).copy()
+        if image_format == "JPEG":
+            image = image.convert("RGB")
+            suffix, save_format = ".jpg", "JPEG"
+        elif image_format == "PNG":
+            suffix, save_format = ".png", "PNG"
+        elif image.mode in {"RGBA", "LA"}:
+            suffix, save_format = ".png", "PNG"
+        else:
+            image = image.convert("RGB")
+            suffix, save_format = ".jpg", "JPEG"
+        ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+        destination = ASSETS_DIR / f"local-{uuid.uuid4().hex}{suffix}"
+        try:
+            if save_format == "JPEG":
+                image.save(destination, format=save_format, quality=92, optimize=True)
+            else:
+                image.save(destination, format=save_format, optimize=True)
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        finally:
+            image.close()
+        return str(destination)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Não foi possível validar a imagem: {exc}") from exc
 
 
 def save_project(plan, path=None):

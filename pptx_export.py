@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from themes import THEMES
+from charts import normalize_chart_data
 
 Presentation = Inches = Pt = RGBColor = MSO_SHAPE = None
 PP_ALIGN = MSO_ANCHOR = MSO_AUTO_SIZE = None
@@ -534,6 +535,77 @@ def _render_split_text(slide, item, blocks, lead, takeaway, colors, number):
     add_footer(slide, number, colors)
 
 
+def add_native_chart(slide, chart_data, colors, x=.82, y=2.62, w=11.68, h=3.25):
+    """Insere um gráfico nativo editável no PowerPoint."""
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION
+
+    chart_types = {"bar": XL_CHART_TYPE.BAR_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
+                   "pie": XL_CHART_TYPE.PIE}
+    data = CategoryChartData()
+    data.categories = chart_data["categories"]
+    for item in chart_data["series"]:
+        data.add_series(item["name"], item["values"])
+    shape = slide.shapes.add_chart(chart_types[chart_data["type"]],
+                                   Inches(x), Inches(y), Inches(w), Inches(h), data)
+    chart = shape.chart
+    chart.has_title = True
+    chart.chart_title.text_frame.text = chart_data["title"]
+    chart.chart_title.text_frame.paragraphs[0].font.name = BODY_FONT
+    chart.chart_title.text_frame.paragraphs[0].font.size = Pt(15)
+    chart.has_legend = chart_data["type"] == "pie" or len(chart_data["series"]) > 1
+    if chart.has_legend:
+        chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+        chart.legend.include_in_layout = False
+        chart.legend.font.name = BODY_FONT
+        chart.legend.font.size = Pt(10)
+    palette = [colors["accent"], colors["secondary"], colors["cover_soft"]]
+    if chart_data["type"] == "pie":
+        plot = chart.plots[0]
+        plot.has_data_labels = True
+        plot.data_labels.show_category_name = True
+        plot.data_labels.show_percentage = True
+        plot.data_labels.font.name = BODY_FONT
+        plot.data_labels.font.size = Pt(10)
+        for index, point in enumerate(chart.series[0].points):
+            point.format.fill.solid()
+            point.format.fill.fore_color.rgb = ppt_color(palette[index % len(palette)])
+    else:
+        for index, series in enumerate(chart.series):
+            if chart_data["type"] == "line":
+                series.format.line.color.rgb = ppt_color(palette[index % len(palette)])
+                series.format.line.width = Pt(2.5)
+            else:
+                series.format.fill.solid()
+                series.format.fill.fore_color.rgb = ppt_color(palette[index % len(palette)])
+        if chart_data["type"] == "bar":
+            chart.category_axis.reverse_order = True
+        chart.category_axis.tick_labels.font.name = BODY_FONT
+        chart.category_axis.tick_labels.font.size = Pt(10)
+        chart.value_axis.tick_labels.font.name = BODY_FONT
+        chart.value_axis.tick_labels.font.size = Pt(10)
+        chart.value_axis.has_major_gridlines = True
+        plot = chart.plots[0]
+        plot.has_data_labels = True
+        plot.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
+        plot.data_labels.font.name = BODY_FONT
+        plot.data_labels.font.size = Pt(10)
+    return shape
+
+
+def _render_chart_slide(slide, item, chart_data, colors, number):
+    add_kicker(slide, item.get("section", "DADOS E EVIDÊNCIAS"), colors, .52, .27)
+    add_title(slide, item.get("title", "Análise de dados"), colors, .52, .86, 12.1, .86, 32)
+    add_lead(slide, item.get("lead", ""), colors, .62, 1.78, 12.0, .65, 19)
+    add_native_chart(slide, chart_data, colors, .78, 2.48, 11.78, 3.48)
+    refs = ", ".join(f"[{value}]" for value in chart_data["source_refs"])
+    add_text(slide, .82, 5.98, 11.7, .22, "Dados: fontes " + refs,
+             9, ppt_color(colors["muted"]), font=BODY_FONT, margin=0)
+    add_takeaway(slide, item.get("takeaway") or item.get("notes"), colors,
+                 .55, 6.30, 12.18, .60, size=20)
+    add_footer(slide, number, colors)
+
+
 def render_content_slide(prs, item, colors, number, blank):
     slide = prs.slides.add_slide(blank)
     slide.background.fill.solid()
@@ -548,6 +620,13 @@ def render_content_slide(prs, item, colors, number, blank):
 
     blocks = _normalise_blocks(item)
     lead = str(item.get("lead", "") or "").strip()
+    try:
+        chart_data = normalize_chart_data(item.get("chart"))
+    except ValueError:
+        chart_data = None
+    if chart_data:
+        _render_chart_slide(slide, item, chart_data, colors, number)
+        return slide
     takeaway = str(item.get("takeaway") or item.get("notes") or "").strip()
     layout = str(item.get("layout", "image_right")).strip().lower()
     layout = LEGACY_LAYOUTS.get(layout, layout)

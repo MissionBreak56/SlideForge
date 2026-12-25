@@ -289,6 +289,17 @@ class ProjectEditor(QDialog):
         self.regen_button.clicked.connect(self.regenerate_current)
         line.addWidget(self.regen_button)
         right_layout.addLayout(line)
+        image_line = QHBoxLayout()
+        self.image_button = QPushButton("Escolher / substituir imagem")
+        self.image_button.clicked.connect(self.choose_slide_image)
+        self.remove_image_button = QPushButton("Remover imagem")
+        self.remove_image_button.clicked.connect(self.remove_slide_image)
+        self.image_status = QLabel("Nenhuma imagem local selecionada.")
+        self.image_status.setObjectName("MutedLabel")
+        image_line.addWidget(self.image_button)
+        image_line.addWidget(self.remove_image_button)
+        image_line.addWidget(self.image_status, 1)
+        right_layout.addLayout(image_line)
         right_layout.addWidget(QLabel("Abertura / contexto"))
         right_layout.addWidget(self.lead)
         right_layout.addWidget(QLabel("Blocos explicativos"))
@@ -488,6 +499,54 @@ class ProjectEditor(QDialog):
         if row:
             row.setText(f"{self.current_index + 1:02d}   {item['title']}")
 
+    def _refresh_image_status(self, item):
+        image_path = str(item.get("image_path") or "").strip()
+        exists = bool(image_path and Path(image_path).is_file())
+        self.image_status.setText(
+            Path(image_path).name if exists else "Nenhuma imagem local selecionada."
+        )
+        self.image_status.setToolTip(image_path if exists else "")
+        self.remove_image_button.setEnabled(exists)
+
+    def choose_slide_image(self):
+        self.save_current()
+        if self.current_index < 0:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Selecionar imagem do slide", str(Path.home()),
+            "Imagens (*.jpg *.jpeg *.png *.webp)",
+        )
+        if not path:
+            return
+        try:
+            stored_path = storage.import_local_image(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Imagem inválida", str(exc))
+            return
+        item = self.plan["slides"][self.current_index]
+        item["image_path"] = stored_path
+        item["image_credit"] = {
+            "title": Path(path).name,
+            "author": "Arquivo local fornecido pelo usuário",
+            "license": "Licença não informada",
+            "license_url": "",
+            "source_url": "",
+        }
+        self._refresh_image_status(item)
+        self.editor_status.setText(
+            "Imagem local adicionada. Confira os créditos e a licença antes de redistribuir a apresentação."
+        )
+
+    def remove_slide_image(self):
+        self.save_current()
+        if self.current_index < 0:
+            return
+        item = self.plan["slides"][self.current_index]
+        item.pop("image_path", None)
+        item.pop("image_credit", None)
+        self._refresh_image_status(item)
+        self.editor_status.setText("Imagem removida deste slide.")
+
     def select_slide(self, index):
         if index < 0 or index >= len(self.plan.get("slides", [])):
             self.current_index = -1
@@ -509,6 +568,7 @@ class ProjectEditor(QDialog):
         self.current_block_index = -1
         self.refresh_block_list(0)
         self.notes.setPlainText(item.get("takeaway", item.get("notes", "")))
+        self._refresh_image_status(item)
         words = sum(word_count(str(block.get("text", ""))) for block in self._editing_blocks)
         self.editor_status.setText(
             f"Slide {index + 1} de {len(self.plan['slides'])}  •  {words} palavras nos blocos"
@@ -581,13 +641,16 @@ class ProjectEditor(QDialog):
             self.duplicate_button, self.remove_button, self.section, self.title_edit,
             self.layout_combo, self.lead, self.block_list, self.block_heading,
             self.block_text, self.block_up_button, self.block_down_button,
-            self.block_remove_button, self.notes, self.save_button, self.cancel_button,
+            self.block_remove_button, self.notes, self.image_button,
+            self.remove_image_button, self.save_button, self.cancel_button,
             self.export_button, self.regen_button,
         ):
             widget.setEnabled(not busy)
         self.block_add_button.setEnabled(
             not busy and len(self._editing_blocks) < self.MAX_BLOCKS_PER_SLIDE
         )
+        if not busy and 0 <= self.current_index < len(self.plan.get("slides", [])):
+            self._refresh_image_status(self.plan["slides"][self.current_index])
 
     def regenerate_current(self):
         self.save_current()

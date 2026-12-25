@@ -16,6 +16,7 @@ from storage import clean_name
 from textutils import word_count, sentence_count
 from document_sources import load_document_sources, DocumentImportCancelled
 from presentation_templates import resolve_template, template_for_position, layout_for_position
+from charts import normalize_chart_data
 
 
 class GenerationCancelled(Exception):
@@ -278,6 +279,28 @@ def slide_content_json_schema(block_count, allowed_layouts=None):
         },
         "takeaway": {"type": "string"},
         "image_query": {"type": "string"},
+        "chart": {
+            "anyOf": [
+                _object_schema({
+                    "type": {"type": "string", "enum": ["bar", "line", "pie"]},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 100},
+                    "categories": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 70}, "minItems": 2, "maxItems": 8},
+                    "series": {
+                        "type": "array",
+                        "items": _object_schema({
+                            "name": {"type": "string", "minLength": 1, "maxLength": 60},
+                            "values": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 8},
+                        }),
+                        "minItems": 1, "maxItems": 3,
+                    },
+                    "source_refs": {
+                        "type": "array", "items": {"type": "integer", "minimum": 1},
+                        "minItems": 1, "maxItems": 8, "uniqueItems": True,
+                    },
+                }),
+                {"type": "null"},
+            ]
+        },
     })
     return _object_schema({
         "slides": {
@@ -594,7 +617,7 @@ def _split_bullet_text(value):
     return [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", p).strip() for p in parts if p.strip()]
 
 
-def validate_slide_batch(data, expected, depth, final_attempt=False):
+def validate_slide_batch(data, expected, depth, final_attempt=False, source_count=0):
     """Valida os blocos editoriais e preserva compatibilidade com projetos antigos."""
     rule = DEPTH_RULES.get(depth, DEPTH_RULES["Detalhado"])
     errors = []
@@ -726,6 +749,11 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
         slide["takeaway"] = re.sub(r"\s+", " ", str(takeaway or "")).strip()[:420]
         slide["notes"] = slide["takeaway"]
         slide["image_query"] = re.sub(r"\s+", " ", str(slide.get("image_query") or "")).strip()[:180]
+        try:
+            slide["chart"] = normalize_chart_data(slide.get("chart"), source_count=source_count)
+        except ValueError as exc:
+            errors.append(f"Slide {i}: gráfico inválido: {exc}")
+            slide["chart"] = None
 
         if final_attempt:
             slide["lead"] = _repair_lead(slide, rule, expected_item)
@@ -1264,9 +1292,12 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         system = (
             "Você é um redator e editor visual de apresentações didáticas em português do Brasil. "
             "Responda somente com JSON válido, sem markdown. A chave slides contém exatamente um objeto. "
-            "Use os campos title, section, layout, lead, blocks, takeaway e image_query. "
+            "Use os campos title, section, layout, lead, blocks, takeaway, image_query e chart. "
             "blocks é uma lista de objetos com heading e text. Não escreva listas com marcadores dentro dos textos. "
-            "Cada bloco deve desenvolver um aspecto próprio, com explicação em prosa."
+            "Cada bloco deve desenvolver um aspecto próprio, com explicação em prosa. "
+            "chart deve ser null quando as fontes não apresentarem dados numéricos suficientes; "
+            "quando houver comparação quantitativa útil, use bar, line ou pie, com categorias, séries, "
+            "valores e source_refs apontando para as fontes que comprovam os números."
         )
         length_instruction = (
             f"Crie exatamente {target_bullets} blocos explicativos. "
@@ -1281,7 +1312,9 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             "ligada diretamente ao conteúdo do slide (pessoa, objeto, lugar, técnica ou acontecimento). "
             "Não use o tema inteiro, nomes genéricos como 'história' nem conceitos abstratos. "
             "Preencha image_query apenas em image_right, image_left ou banner; nos outros layouts, use string vazia. "
-            "Prefira imagens históricas/documentais quando o tema exigir contexto temporal; não invente legendas."
+            "Prefira imagens históricas/documentais quando o tema exigir contexto temporal; não invente legendas. "
+            "Nunca invente, estime ou complete valores de gráficos. Só use números explícitos nas fontes e "
+            "inclua em source_refs todos os identificadores de fonte usados. Se não houver dados suficientes, use chart null."
         )
         citation_instruction = (
             "Quando uma fonte sustentar uma afirmação, adicione [n] ao final da frase. "
@@ -1315,7 +1348,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             "{\"slides\":[{\"title\":\"título exato\",\"section\":\"seção\","
             "\"layout\":\"composição escolhida\",\"lead\":\"parágrafo de abertura\","
             "\"blocks\":[{\"heading\":\"subtítulo\",\"text\":\"parágrafo explicativo\"}],"
-            "\"takeaway\":\"mensagem de fechamento\",\"image_query\":\"busca visual ou vazio\"}]}. "
+            "\"takeaway\":\"mensagem de fechamento\",\"image_query\":\"busca visual ou vazio\","
+            "\"chart\":null}]}. chart pode ser null ou um objeto com type, title, categories, series e source_refs. "
             "A lista slides deve conter exatamente um objeto. blocks deve conter exatamente a quantidade solicitada. "
             "Não invente fatos, números, datas ou referências. "
             + citation_instruction
@@ -1395,7 +1429,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                     temperature=0.22 if attempt else 0.32,
                 )
                 last_errors = validate_slide_batch(
-                    batch_data, batch_outline, depth, final_attempt=(attempt == 2)
+                    batch_data, batch_outline, depth, final_attempt=(attempt == 2),
+                    source_count=len(sources),
                 )
                 if not last_errors:
                     strip_invalid_citations(batch_data["slides"], len(sources))
@@ -1447,6 +1482,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         image_candidates = [
             (index, slide) for index, slide in enumerate(plan["slides"], 1)
             if slide.get("image_query")
+            and not slide.get("chart")
             and slide.get("layout") in {"image_right", "image_left", "banner"}
         ]
         image_deadline = time.monotonic() + 75  # orçamento total para buscar imagens
@@ -1526,7 +1562,7 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
         f"Retorne JSON {{\"slides\":[{{\"title\":\"...\",\"section\":\"...\","
         f"\"layout\":\"{current.get('layout', 'image_right')}\","
         "\"lead\":\"abertura contextual\",\"blocks\":[{\"heading\":\"subtítulo\",\"text\":\"parágrafo\"}],"
-        "\"takeaway\":\"mensagem final\",\"image_query\":\"busca visual ou vazio\"}]}. "
+        "\"takeaway\":\"mensagem final\",\"image_query\":\"busca visual ou vazio\",\"chart\":null}]}. "
         f"Preserve exatamente o título {current.get('title','')!r}. "
         f"Use {rule['bullets']} blocos explicativos, com {rule['block_min']} a {rule['block_max']} palavras em cada texto. "
         f"Escreva lead contextual e takeaway com {rule['notes']}. "
@@ -1553,7 +1589,9 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
                 max_tokens=(1800 if depth == "Aprofundado" else 1500) + 400 * attempt,
                 temperature=0.2 if attempt else 0.3,
             )
-            errors = validate_slide_batch(data, [current], depth, final_attempt=(attempt == 2))
+            errors = validate_slide_batch(
+                data, [current], depth, final_attempt=(attempt == 2), source_count=len(sources)
+            )
             if not errors:
                 strip_invalid_citations(data["slides"], len(sources))
                 errors = validate_citations(data["slides"], len(sources))

@@ -1,3 +1,13 @@
+## SlideForge 2.11.0
+
+### Fase 5: gráficos e imagens
+- A IA pode propor gráficos nativos de barras, linhas e pizza somente quando as fontes oferecem dados numéricos explícitos.
+- Valores, categorias, séries e referências numéricas passam por validação; dados ausentes ou sem fonte não são estimados.
+- Os gráficos são objetos editáveis no PowerPoint e exibem as referências que sustentam os números.
+- O editor permite adicionar, substituir e remover imagens locais; os arquivos são validados, normalizados e copiados para os assets do aplicativo.
+- Imagens locais são identificadas como fornecidas pelo usuário e com licença não informada até que os créditos sejam verificados.
+- A busca de imagens licenciadas continua usando o fluxo anterior de atribuição do Openverse.
+
 ## SlideForge 2.10.0
 
 ### Fase 4: edição estrutural de slides

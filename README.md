@@ -3,11 +3,12 @@
 Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis com IA local integrada e pesquisa na web.
 
 ## Recursos
-- Saída estruturada por JSON Schema para roteiro e conteúdo, com detecção de suporte e fallback automático para provedores incompatíveis.
+- Saída estruturada por JSON Schema para roteiro, conteúdo e gráficos, com detecção de suporte e fallback automático para provedores incompatíveis.
 - Importação local de PDF, DOCX, PPTX, TXT e Markdown, com recuperação de trechos relevantes e citações por página, slide, parágrafo ou linhas.
 - Geração estruturada de 3 a 24 slides em padrão editorial, com modelos declarativos que definem sequência narrativa e ordem visual.
 - Sete composições visuais variáveis: imagens laterais, banner, três colunas, quatro cartões, foco textual e duas perspectivas.
-- Imagens de licença aberta consultadas no Openverse, com atribuição e links de origem/licença no PowerPoint.
+- Imagens de licença aberta consultadas no Openverse, com atribuição e links de origem/licença no PowerPoint; o editor também aceita imagens locais validadas.
+- Gráficos nativos editáveis de barras, linhas e pizza, com valores e fontes numéricas validados antes da exportação.
 - Dez temas visuais para PowerPoint.
 - Seis modelos prontos: aula, relatório, apresentação executiva, resumo de estudo, linha do tempo e seminário acadêmico.
 - Importação de modelos JSON personalizados, validados e sem execução de código externo.
@@ -34,7 +35,7 @@ Documentos são processados localmente, sem OCR. A importação aceita até 10 a
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.10.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.10.0\SlideForge; o EXE depende dos arquivos internos.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.11.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.11.0\SlideForge; o EXE depende dos arquivos internos.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).

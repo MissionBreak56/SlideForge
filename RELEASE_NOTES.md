@@ -1,3 +1,12 @@
+## SlideForge 2.11.0
+
+### Gráficos e imagens
+- Gráficos nativos editáveis de barras, linhas e pizza, gerados somente com dados numéricos sustentados por fontes.
+- Referências numéricas exibidas junto aos gráficos; valores sem fonte são rejeitados.
+- Adicione, substitua ou remova imagens locais no editor.
+- Imagens locais são validadas por formato, tamanho e resolução antes de serem copiadas para a biblioteca privada do SlideForge.
+- Imagens buscadas na web continuam recebendo atribuição, licença e link de origem.
+
 ## SlideForge 2.10.0
 
 ### Edição estrutural de slides

@@ -44,6 +44,8 @@ slides = schema["properties"]["slides"]
 assert slides["minItems"] == slides["maxItems"] == 4
 assert slides["items"]["additionalProperties"] is False
 assert set(slides["items"]["required"]) == {"title", "section", "focus", "layout"}
+assert set(schema["required"]) == {"slides"}
+assert {"title", "subtitle", "slides"} == set(schema["properties"])
 assert len(slides["items"]["properties"]["layout"]["enum"]) == 7
 
 content_schema = generation.slide_content_json_schema(3)

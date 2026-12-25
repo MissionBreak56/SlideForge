@@ -223,7 +223,7 @@ def outline_chunk_json_schema(slide_count):
             ],
         },
     })
-    return _object_schema({
+    schema = _object_schema({
         "slides": {
             "type": "array",
             "items": slide,
@@ -231,6 +231,11 @@ def outline_chunk_json_schema(slide_count):
             "maxItems": count,
         },
     })
+    # O primeiro bloco pode fornecer o título/subtítulo gerais; a recuperação
+    # individual não precisa desses metadados, por isso os campos são opcionais.
+    schema["properties"]["title"] = {"type": "string"}
+    schema["properties"]["subtitle"] = {"type": "string"}
+    return schema
 
 
 def slide_content_json_schema(block_count):

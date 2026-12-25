@@ -23,6 +23,7 @@ pillow==13.0.0
 pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
+pypdf==7.4.2
 PySide6_Essentials==6.12.1
 python-pptx==1.0.2
 SecretStorage==3.5.0

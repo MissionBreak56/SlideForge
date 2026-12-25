@@ -580,42 +580,49 @@ def render_content_slide(prs, item, colors, number, blank):
 
 def add_sources_slide(prs, sources, colors, page_number, blank):
     if not sources:
-        return
-    slide = prs.slides.add_slide(blank)
-    slide.background.fill.solid()
-    slide.background.fill.fore_color.rgb = ppt_color(colors["bg"])
-    top = slide.shapes.add_shape(
-        MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.075)
-    )
-    top.fill.solid()
-    top.fill.fore_color.rgb = ppt_color(colors["secondary"])
-    top.line.fill.background()
-    add_kicker(slide, "REFERÊNCIAS", colors, .56, .30)
-    add_title(slide, "Fontes e materiais consultados", colors, .56, .90, 12.0, .82, 30)
-    add_lead(
-        slide,
-        "Consulte os materiais originais para conferir o contexto, as datas e a interpretação das informações utilizadas.",
-        colors, .62, 1.82, 12.0, .55, 18
-    )
-    for index, source in enumerate(sources[:8]):
-        col = index // 4
-        row = index % 4
-        x = .60 + col * 6.15
-        y = 2.55 + row * .91
-        add_panel(slide, x, y, 5.90, .78, colors)
-        title = str(source.get("title", "Fonte"))[:145]
-        link = add_text(slide, x + .16, y + .09, 5.55, .30,
-                        f"[{index + 1}] {title}", 18,
-                        ppt_color(colors["accent"]), True, margin=.01)
-        try:
-            if link.text_frame.paragraphs[0].runs:
-                link.text_frame.paragraphs[0].runs[0].hyperlink.address = source.get("url", "")
-        except Exception:
-            pass
-        add_text(slide, x + .17, y + .43, 5.48, .20,
-                 str(source.get("domain", ""))[:95], 16,
-                 ppt_color(colors["muted"]), margin=0)
-    add_footer(slide, page_number, colors)
+        return 0
+    page_count = 0
+    for offset in range(0, len(sources), 8):
+        slide = prs.slides.add_slide(blank)
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = ppt_color(colors["bg"])
+        top = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.075)
+        )
+        top.fill.solid()
+        top.fill.fore_color.rgb = ppt_color(colors["secondary"])
+        top.line.fill.background()
+        add_kicker(slide, "REFERÊNCIAS", colors, .56, .30)
+        add_title(slide, "Fontes e materiais consultados", colors, .56, .90, 12.0, .82, 30)
+        add_lead(
+            slide,
+            "Consulte os materiais originais para conferir o contexto, as datas e a interpretação das informações utilizadas.",
+            colors, .62, 1.82, 12.0, .55, 18
+        )
+        for local_index, source in enumerate(sources[offset:offset + 8]):
+            index = offset + local_index
+            col = local_index // 4
+            row = local_index % 4
+            x = .60 + col * 6.15
+            y = 2.55 + row * .91
+            add_panel(slide, x, y, 5.90, .78, colors)
+            title = str(source.get("title", "Fonte"))[:145]
+            link = add_text(slide, x + .16, y + .09, 5.55, .30,
+                            f"[{index + 1}] {title}", 18,
+                            ppt_color(colors["accent"]), True, margin=.01)
+            source_url = str(source.get("url", "")).strip()
+            if source_url.startswith(("https://", "http://")):
+                try:
+                    if link.text_frame.paragraphs[0].runs:
+                        link.text_frame.paragraphs[0].runs[0].hyperlink.address = source_url
+                except Exception:
+                    pass
+            add_text(slide, x + .17, y + .43, 5.48, .20,
+                     str(source.get("domain", ""))[:95], 16,
+                     ppt_color(colors["muted"]), margin=0)
+        add_footer(slide, page_number + page_count, colors)
+        page_count += 1
+    return page_count
 
 
 def make_pptx(plan, path, theme):

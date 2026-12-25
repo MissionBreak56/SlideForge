@@ -1,3 +1,15 @@
+## SlideForge 2.8.0
+
+### Fase 2: documentos locais como fontes
+- A tela Criar permite adicionar até 10 arquivos PDF, DOCX, PPTX, TXT e Markdown.
+- A extração acontece no computador, sem OCR, embeddings ou serviços externos.
+- PDF é citado por página; PPTX por slide; TXT/Markdown por intervalo de linhas; DOCX por intervalo de parágrafos.
+- Trechos são divididos, classificados por relevância lexical e limitados por arquivo, tamanho total e volume de texto.
+- Fontes locais entram no mesmo contexto e sistema de citações das fontes web, com proteção contra instruções embutidas.
+- A página de referências do PowerPoint agora é dividida em páginas quando necessário, sem perder a numeração das citações.
+- Falhas isoladas de leitura geram avisos e não interrompem a geração; cancelamento continua disponível.
+- Adicionada a dependência leve pypdf para extração de PDF; DOCX usa a biblioteca padrão e PPTX reutiliza python-pptx.
+
 ## SlideForge 2.7.0
 
 ### Fase 1: saída estruturada por JSON Schema

@@ -1,8 +1,9 @@
-## SlideForge 2.7.0
+## SlideForge 2.8.0
 
-### Saída estruturada por JSON Schema
-- Schemas para blocos do roteiro e conteúdo de cada slide.
-- Quantidade exata de slides e blocos definida no schema.
-- Detecção de compatibilidade e fallback automático para JSON Object.
-- Validação e recuperação existentes preservadas como rede de segurança.
-- Testes de provedores que aceitam, recusam ou retornam estrutura inválida.
+### Documentos locais como fontes
+- Importe PDF, DOCX, PPTX, TXT e Markdown diretamente na tela Criar.
+- Trechos relevantes são selecionados localmente e usados como contexto para a geração.
+- As citações identificam página, slide, parágrafo ou linhas.
+- A extração não usa OCR nem envia arquivos inteiros a serviços externos. No modo API, os trechos selecionados são enviados ao provedor configurado.
+- Limites de arquivos, tamanho e texto evitam importações excessivas.
+- Fontes de documentos e da web aparecem juntas nas referências do PowerPoint.

@@ -691,6 +691,31 @@ class CreatePage(QWidget):
         research_info.setObjectName("MutedLabel")
         research_info.setWordWrap(True)
         research_layout.addWidget(research_info)
+        research_layout.addWidget(self.field("Documentos locais (opcional)"))
+        document_info = QLabel(
+            "Adicione PDF, DOCX, PPTX, TXT ou Markdown. A leitura e a seleção de trechos são locais. "
+            "Os trechos selecionados entram no contexto da IA; no modo API, são enviados ao provedor configurado."
+        )
+        document_info.setObjectName("MutedLabel")
+        document_info.setWordWrap(True)
+        research_layout.addWidget(document_info)
+        self.document_paths = []
+        self.documents_list = QListWidget()
+        self.documents_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.documents_list.setMaximumHeight(112)
+        research_layout.addWidget(self.documents_list)
+        document_buttons = QHBoxLayout()
+        self.add_documents_button = QPushButton("Adicionar arquivos")
+        self.add_documents_button.clicked.connect(self.add_documents)
+        self.remove_documents_button = QPushButton("Remover selecionados")
+        self.remove_documents_button.clicked.connect(self.remove_documents)
+        self.clear_documents_button = QPushButton("Limpar")
+        self.clear_documents_button.clicked.connect(self.clear_documents)
+        document_buttons.addWidget(self.add_documents_button)
+        document_buttons.addWidget(self.remove_documents_button)
+        document_buttons.addWidget(self.clear_documents_button)
+        document_buttons.addStretch()
+        research_layout.addLayout(document_buttons)
         layout.addWidget(research_card)
 
         design_card = QFrame()
@@ -776,6 +801,44 @@ class CreatePage(QWidget):
         for name, tile in self.tiles.items():
             tile.set_selected(name == theme)
 
+    def add_documents(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Adicionar documentos como fontes",
+            str(Path.home()),
+            "Documentos suportados (*.pdf *.docx *.pptx *.txt *.md);;Todos os arquivos (*.*)",
+        )
+        accepted = {".pdf", ".docx", ".pptx", ".txt", ".md"}
+        for raw_path in paths:
+            path = str(Path(raw_path).expanduser().resolve())
+            if Path(path).suffix.casefold() not in accepted:
+                continue
+            if path.casefold() in {item.casefold() for item in self.document_paths}:
+                continue
+            if len(self.document_paths) >= 10:
+                QMessageBox.information(
+                    self, "Limite de arquivos",
+                    "É possível adicionar até 10 documentos por apresentação.",
+                )
+                break
+            self.document_paths.append(path)
+            item = QListWidgetItem(Path(path).name)
+            item.setToolTip(path)
+            self.documents_list.addItem(item)
+
+    def remove_documents(self):
+        rows = sorted(
+            {self.documents_list.row(item) for item in self.documents_list.selectedItems()},
+            reverse=True,
+        )
+        for row in rows:
+            self.documents_list.takeItem(row)
+            self.document_paths.pop(row)
+
+    def clear_documents(self):
+        self.document_paths.clear()
+        self.documents_list.clear()
+
     def request_generate(self):
         if not self.topic.text().strip():
             QMessageBox.warning(self, "Tema ausente", "Informe o tema da apresentação.")
@@ -788,7 +851,8 @@ class CreatePage(QWidget):
             "extra": self.extra.toPlainText().strip(),
             "use_web": self.web_search.isChecked(),
             "depth": self.depth.currentText(),
-            "presentation_type": self.presentation_type.currentText()
+            "presentation_type": self.presentation_type.currentText(),
+            "documents": list(self.document_paths),
         }
         self.generate_requested.emit(payload)
 
@@ -1647,7 +1711,7 @@ class Window(QMainWindow):
         args = (
             self.settings, payload["topic"], payload["audience"], payload["count"],
             payload["theme"], payload["extra"], payload["use_web"],
-            payload["depth"], payload["presentation_type"]
+            payload["depth"], payload["presentation_type"], payload.get("documents", [])
         )
         self.worker = Worker(generate_plan, args)
         self.worker.done.connect(self.generation_done)
@@ -1718,6 +1782,13 @@ class Window(QMainWindow):
 
     def generation_done(self, plan):
         self.create_page.set_busy(False, "Roteiro criado. Revise e edite antes de exportar.")
+        warnings = plan.get("source_warnings", [])
+        if warnings:
+            QMessageBox.warning(
+                self, "Alguns documentos não foram lidos",
+                "A geração continuou com as demais fontes. Confira os avisos:\n\n"
+                + "\n".join(str(item) for item in warnings[:8]),
+            )
         # Save a complete draft before the editor opens, so closing the editor
         # or cancelling the export never discards a successful generation.
         try:

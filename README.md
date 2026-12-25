@@ -32,7 +32,7 @@ A distribuição é compilada em modo onedir. O executável abre diretamente, se
 
 Modelos personalizados são guardados em `~/.slideforge/templates` (Windows: `%USERPROFILE%\.slideforge\templates`). Importe um JSON com um único objeto de modelo; o SlideForge valida identificadores, campos, etapas e layouts suportados antes de adicioná-lo. Cada projeto grava uma cópia das regras do modelo para preservar o comportamento ao reabrir ou regenerar slides.
 
-Documentos são processados localmente, sem OCR. A importação aceita até 10 arquivos, com limite de 20 MB por arquivo, 60 MB no total, 250 páginas por PDF e limites de texto extraído. O modo PDF identifica páginas; PPTX identifica slides; TXT/Markdown identificam linhas; DOCX usa intervalos de parágrafos porque a paginação depende do editor. Somente os trechos selecionados entram no contexto da IA. No modo API, esses trechos são enviados ao provedor configurado.
+Documentos são processados localmente, sem OCR. A importação aceita até 10 arquivos, com limite de 20 MB por arquivo, 60 MB no total, 250 páginas por PDF e limites de texto extraído. O modo PDF identifica páginas; PPTX identifica slides; TXT/Markdown identificam linhas; DOCX usa intervalos de parágrafos porque a paginação depende do editor. Somente os trechos selecionados entram no contexto da IA. Quando a geração usa um provedor Online, esses trechos são enviados ao provedor configurado.
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 

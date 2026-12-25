@@ -23,6 +23,8 @@ assert all(
 legacy = catalog.resolve_template(presentation_type="Linha do tempo")
 assert legacy["id"] == "linha-do-tempo"
 assert catalog.resolve_template(template_id="inexistente")["id"] == catalog.DEFAULT_TEMPLATE_ID
+timeline = catalog.resolve_template(template_id="linha-do-tempo")
+
 # A cópia salva no projeto prevalece sobre uma versão posterior do catálogo.
 saved_snapshot = {
     **timeline,
@@ -34,7 +36,6 @@ assert (
 )
 
 # O JSON Schema de roteiro contém somente layouts permitidos pelo modelo.
-timeline = catalog.resolve_template(template_id="linha-do-tempo")
 timeline_schema = generation.outline_chunk_json_schema(4, timeline["allowed_layouts"])
 enum = timeline_schema["properties"]["slides"]["items"]["properties"]["layout"]["enum"]
 assert enum == timeline["allowed_layouts"]

@@ -13,7 +13,7 @@ Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis
 - Importação de modelos JSON personalizados, validados e sem execução de código externo.
 - Três níveis de profundidade: Equilibrado, Detalhado e Aprofundado.
 - Pesquisa na internet com links de referência.
-- Editor estrutural de slides com edição individual de blocos, inclusão, exclusão, reordenação e duplicação de slides.
+- Editor estrutural de slides com edição individual de blocos, inclusão, exclusão, reordenação e duplicação de slides (até cinco blocos por slide).
 - Biblioteca local e exportação PPTX com revisão automática antes da geração do arquivo.
 - Revisão automática antes da exportação: idioma, repetições, explicações, conclusões, encaixe de texto, imagens e coerência entre slides.
 - Interface clara/escura, com interruptor em Configurações.

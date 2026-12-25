@@ -79,3 +79,20 @@ assert legacy["bullets"] == ["Texto legado um.", "Texto legado dois."]
 assert legacy["notes"] == "Notas legadas."
 
 print("STRUCTURED_SLIDE_EDITOR_AND_LEGACY_COMPATIBILITY_OK")
+
+limited_plan = {
+    "slides": [{
+        "title": "Limite de blocos",
+        "blocks": [
+            {"heading": f"Bloco {index}", "text": f"Texto {index}."}
+            for index in range(1, 6)
+        ],
+    }]
+}
+limited_editor = main.ProjectEditor(limited_plan, {})
+assert limited_editor.block_list.count() == 5
+assert not limited_editor.block_add_button.isEnabled()
+limited_editor.add_block()
+assert len(limited_editor._editing_blocks) == 5
+
+print("EDITOR_FIVE_BLOCK_LIMIT_OK")

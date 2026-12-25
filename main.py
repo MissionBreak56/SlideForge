@@ -1,4 +1,4 @@
-import sys, json, re, copy
+import sys, json, copy
 from pathlib import Path
 from datetime import datetime
 
@@ -159,6 +159,8 @@ class ThemeTile(QFrame):
         super().mousePressEvent(event)
 
 class ProjectEditor(QDialog):
+    MAX_BLOCKS_PER_SLIDE = 5
+
     def __init__(self, plan, settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Editor de apresentação  •  SlideForge")
@@ -403,6 +405,9 @@ class ProjectEditor(QDialog):
             self.block_list.addItem(row)
         self.block_list.blockSignals(False)
         self.current_block_index = -1
+        self.block_add_button.setEnabled(
+            len(self._editing_blocks) < self.MAX_BLOCKS_PER_SLIDE
+        )
         if self.block_list.count():
             self.block_list.setCurrentRow(min(max(0, selected), self.block_list.count() - 1))
         else:
@@ -433,6 +438,9 @@ class ProjectEditor(QDialog):
         self.block_text.setPlainText(str(block.get("text", "")))
 
     def add_block(self):
+        if len(self._editing_blocks) >= self.MAX_BLOCKS_PER_SLIDE:
+            self.editor_status.setText("Este slide já atingiu o limite de cinco blocos.")
+            return
         self.save_current_block()
         self._editing_blocks.append({
             "heading": "Novo bloco",
@@ -573,10 +581,13 @@ class ProjectEditor(QDialog):
             self.duplicate_button, self.remove_button, self.section, self.title_edit,
             self.layout_combo, self.lead, self.block_list, self.block_heading,
             self.block_text, self.block_up_button, self.block_down_button,
-            self.block_add_button, self.block_remove_button, self.notes,
-            self.save_button, self.cancel_button, self.export_button, self.regen_button,
+            self.block_remove_button, self.notes, self.save_button, self.cancel_button,
+            self.export_button, self.regen_button,
         ):
             widget.setEnabled(not busy)
+        self.block_add_button.setEnabled(
+            not busy and len(self._editing_blocks) < self.MAX_BLOCKS_PER_SLIDE
+        )
 
     def regenerate_current(self):
         self.save_current()

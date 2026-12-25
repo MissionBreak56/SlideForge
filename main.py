@@ -1,4 +1,4 @@
-import sys, json, re
+import sys, json, re, copy
 from pathlib import Path
 from datetime import datetime
 
@@ -225,15 +225,18 @@ class ProjectEditor(QDialog):
         self.up_button = QPushButton("↑")
         self.down_button = QPushButton("↓")
         self.add_button = QPushButton("+ Adicionar")
+        self.duplicate_button = QPushButton("Duplicar")
         self.remove_button = QPushButton("Excluir")
         self.up_button.clicked.connect(lambda: self.move_slide(-1))
         self.down_button.clicked.connect(lambda: self.move_slide(1))
         self.add_button.clicked.connect(self.add_slide)
+        self.duplicate_button.clicked.connect(self.duplicate_slide)
         self.remove_button.clicked.connect(self.remove_slide)
         controls.addWidget(self.up_button, 0, 0)
         controls.addWidget(self.down_button, 0, 1)
         controls.addWidget(self.add_button, 1, 0)
-        controls.addWidget(self.remove_button, 1, 1)
+        controls.addWidget(self.duplicate_button, 1, 1)
+        controls.addWidget(self.remove_button, 2, 0, 1, 2)
         left_layout.addLayout(controls)
         split.addWidget(left)
 
@@ -251,11 +254,24 @@ class ProjectEditor(QDialog):
         self.lead = QPlainTextEdit()
         self.lead.setPlaceholderText("Parágrafo de abertura que contextualiza o assunto.")
         self.lead.setMaximumHeight(76)
-        self.bullets = QPlainTextEdit()
-        self.bullets.setPlaceholderText(
-            "Um bloco por linha no formato: Subtítulo — parágrafo explicativo."
-        )
-        self.bullets.setMinimumHeight(235)
+        self._editing_blocks = []
+        self.current_block_index = -1
+        self.block_list = QListWidget()
+        self.block_list.setMinimumHeight(150)
+        self.block_list.currentRowChanged.connect(self.select_block)
+        self.block_heading = QLineEdit()
+        self.block_heading.setPlaceholderText("Subtítulo do bloco")
+        self.block_text = QPlainTextEdit()
+        self.block_text.setPlaceholderText("Explique a ideia deste bloco com clareza.")
+        self.block_text.setMinimumHeight(150)
+        self.block_up_button = QPushButton("↑")
+        self.block_down_button = QPushButton("↓")
+        self.block_add_button = QPushButton("+ Bloco")
+        self.block_remove_button = QPushButton("Excluir bloco")
+        self.block_up_button.clicked.connect(lambda: self.move_block(-1))
+        self.block_down_button.clicked.connect(lambda: self.move_block(1))
+        self.block_add_button.clicked.connect(self.add_block)
+        self.block_remove_button.clicked.connect(self.remove_block)
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Síntese ou mensagem de destaque para encerrar o slide.")
         self.notes.setMaximumHeight(85)
@@ -273,8 +289,30 @@ class ProjectEditor(QDialog):
         right_layout.addLayout(line)
         right_layout.addWidget(QLabel("Abertura / contexto"))
         right_layout.addWidget(self.lead)
-        right_layout.addWidget(QLabel("Blocos explicativos  •  subtítulo — parágrafo"))
-        right_layout.addWidget(self.bullets, 3)
+        right_layout.addWidget(QLabel("Blocos explicativos"))
+        blocks_area = QWidget()
+        blocks_layout = QHBoxLayout(blocks_area)
+        blocks_layout.setContentsMargins(0, 0, 0, 0)
+        block_list_panel = QWidget()
+        block_list_layout = QVBoxLayout(block_list_panel)
+        block_list_layout.setContentsMargins(0, 0, 0, 0)
+        block_list_layout.addWidget(self.block_list, 1)
+        block_controls = QGridLayout()
+        block_controls.addWidget(self.block_up_button, 0, 0)
+        block_controls.addWidget(self.block_down_button, 0, 1)
+        block_controls.addWidget(self.block_add_button, 1, 0)
+        block_controls.addWidget(self.block_remove_button, 1, 1)
+        block_list_layout.addLayout(block_controls)
+        block_editor_panel = QWidget()
+        block_editor_layout = QVBoxLayout(block_editor_panel)
+        block_editor_layout.setContentsMargins(0, 0, 0, 0)
+        block_editor_layout.addWidget(QLabel("Subtítulo"))
+        block_editor_layout.addWidget(self.block_heading)
+        block_editor_layout.addWidget(QLabel("Explicação"))
+        block_editor_layout.addWidget(self.block_text, 1)
+        blocks_layout.addWidget(block_list_panel, 1)
+        blocks_layout.addWidget(block_editor_panel, 2)
+        right_layout.addWidget(blocks_area, 3)
         right_layout.addWidget(QLabel("Mensagem final / destaque"))
         right_layout.addWidget(self.notes)
         self.editor_status = QLabel("As alterações são aplicadas ao selecionar outro slide ou salvar.")
@@ -319,27 +357,123 @@ class ProjectEditor(QDialog):
         if self.slide_list.count():
             self.slide_list.setCurrentRow(min(selected, self.slide_list.count() - 1))
 
+    def _blocks_for_item(self, item):
+        raw_blocks = item.get("blocks")
+        source = raw_blocks if isinstance(raw_blocks, list) and raw_blocks else item.get("bullets", [])
+        if not isinstance(source, list):
+            source = []
+        blocks = []
+        for value in source:
+            if isinstance(value, dict):
+                block = copy.deepcopy(value)
+                heading = str(block.get("heading") or block.get("title") or "").strip()
+                text = str(block.get("text") or block.get("body") or "").strip()
+            else:
+                block = {}
+                heading, text = "", str(value or "").strip()
+                if " — " in text:
+                    first, rest = text.split(" — ", 1)
+                    if len(first.split()) <= 6:
+                        heading, text = first.strip(), rest.strip()
+                elif ": " in text:
+                    first, rest = text.split(": ", 1)
+                    if len(first.split()) <= 6:
+                        heading, text = first.strip(), rest.strip()
+            if not heading and not text:
+                continue
+            block["heading"] = heading
+            block["text"] = text
+            blocks.append(block)
+        return blocks
+
+    def _block_label(self, block, index):
+        label = str(block.get("heading") or block.get("text") or "Bloco sem título").strip()
+        if len(label) > 52:
+            label = label[:49].rstrip() + "..."
+        return f"{index + 1:02d}   {label}"
+
+    def refresh_block_list(self, selected=None):
+        if selected is None:
+            selected = max(0, self.current_block_index)
+        self.block_list.blockSignals(True)
+        self.block_list.clear()
+        for index, block in enumerate(self._editing_blocks):
+            row = QListWidgetItem(self._block_label(block, index))
+            row.setToolTip(str(block.get("text", "")))
+            self.block_list.addItem(row)
+        self.block_list.blockSignals(False)
+        self.current_block_index = -1
+        if self.block_list.count():
+            self.block_list.setCurrentRow(min(max(0, selected), self.block_list.count() - 1))
+        else:
+            self.block_heading.clear()
+            self.block_text.clear()
+
+    def save_current_block(self):
+        index = self.current_block_index
+        if index < 0 or index >= len(self._editing_blocks):
+            return
+        block = self._editing_blocks[index]
+        block["heading"] = self.block_heading.text().strip()
+        block["text"] = self.block_text.toPlainText().strip()
+        row = self.block_list.item(index)
+        if row:
+            row.setText(self._block_label(block, index))
+            row.setToolTip(block["text"])
+
+    def select_block(self, index):
+        if index < 0 or index >= len(self._editing_blocks):
+            self.current_block_index = -1
+            return
+        if self.current_block_index != index:
+            self.save_current_block()
+        self.current_block_index = index
+        block = self._editing_blocks[index]
+        self.block_heading.setText(str(block.get("heading", "")))
+        self.block_text.setPlainText(str(block.get("text", "")))
+
+    def add_block(self):
+        self.save_current_block()
+        self._editing_blocks.append({
+            "heading": "Novo bloco",
+            "text": "Escreva aqui a explicação deste bloco.",
+        })
+        self.refresh_block_list(len(self._editing_blocks) - 1)
+        self.block_heading.setFocus()
+
+    def remove_block(self):
+        self.save_current_block()
+        index = self.current_block_index
+        if index < 0 or index >= len(self._editing_blocks):
+            return
+        del self._editing_blocks[index]
+        self.refresh_block_list(min(index, len(self._editing_blocks) - 1))
+
+    def move_block(self, delta):
+        self.save_current_block()
+        source = self.current_block_index
+        target = source + delta
+        if source < 0 or target < 0 or target >= len(self._editing_blocks):
+            return
+        self._editing_blocks[source], self._editing_blocks[target] = (
+            self._editing_blocks[target], self._editing_blocks[source]
+        )
+        self.refresh_block_list(target)
+
     def save_current(self):
         if self.current_index < 0 or self.current_index >= len(self.plan.get("slides", [])):
             return
+        self.save_current_block()
         item = self.plan["slides"][self.current_index]
         item["section"] = self.section.text().strip()
         item["title"] = self.title_edit.text().strip() or "Slide sem título"
         item["layout"] = self.layout_combo.currentText()
         item["lead"] = self.lead.toPlainText().strip()
-        blocks = []
-        for raw_line in self.bullets.toPlainText().splitlines():
-            line = re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", raw_line).strip()
-            if not line:
-                continue
-            heading, separator, text = line.partition(" — ")
-            if not separator:
-                heading, separator, text = line.partition(": ")
-            if not separator:
-                heading, text = "", line
-            blocks.append({"heading": heading.strip(), "text": text.strip()})
-        item["blocks"] = blocks
-        item["bullets"] = [block["text"] for block in blocks]
+        item["blocks"] = copy.deepcopy(self._editing_blocks)
+        item["bullets"] = [
+            str(block.get("text", "")).strip()
+            for block in self._editing_blocks if str(block.get("text", "")).strip()
+        ]
         item["takeaway"] = self.notes.toPlainText().strip()
         item["notes"] = item["takeaway"]
         row = self.slide_list.item(self.current_index)
@@ -363,18 +497,11 @@ class ProjectEditor(QDialog):
         layout = legacy_layouts.get(item.get("layout", "image_right"), item.get("layout", "image_right"))
         self.layout_combo.setCurrentText(layout)
         self.lead.setPlainText(item.get("lead", ""))
-        blocks = item.get("blocks")
-        if isinstance(blocks, list) and blocks:
-            block_lines = [
-                (str(block.get("heading", "")).strip() + " — " if block.get("heading") else "")
-                + str(block.get("text", "")).strip()
-                for block in blocks if isinstance(block, dict) and block.get("text")
-            ]
-        else:
-            block_lines = list(item.get("bullets", []))
-        self.bullets.setPlainText("\n".join(block_lines))
+        self._editing_blocks = self._blocks_for_item(item)
+        self.current_block_index = -1
+        self.refresh_block_list(0)
         self.notes.setPlainText(item.get("takeaway", item.get("notes", "")))
-        words = sum(word_count(line) for line in block_lines)
+        words = sum(word_count(str(block.get("text", ""))) for block in self._editing_blocks)
         self.editor_status.setText(
             f"Slide {index + 1} de {len(self.plan['slides'])}  •  {words} palavras nos blocos"
         )
@@ -390,6 +517,19 @@ class ProjectEditor(QDialog):
         )
         self.current_index = target
         self.refresh_list(target)
+
+    def duplicate_slide(self):
+        self.save_current()
+        source = self.current_index
+        if source < 0 or source >= len(self.plan.get("slides", [])):
+            return
+        duplicate = copy.deepcopy(self.plan["slides"][source])
+        original_title = str(duplicate.get("title", "Slide sem título")).strip() or "Slide sem título"
+        duplicate["title"] = original_title + " (cópia)"
+        index = source + 1
+        self.plan["slides"].insert(index, duplicate)
+        self.current_index = index
+        self.refresh_list(index)
 
     def add_slide(self):
         self.save_current()
@@ -430,9 +570,11 @@ class ProjectEditor(QDialog):
     def set_regeneration_busy(self, busy):
         for widget in (
             self.slide_list, self.up_button, self.down_button, self.add_button,
-            self.remove_button, self.section, self.title_edit, self.layout_combo,
-            self.lead, self.bullets, self.notes, self.save_button, self.cancel_button,
-            self.export_button, self.regen_button,
+            self.duplicate_button, self.remove_button, self.section, self.title_edit,
+            self.layout_combo, self.lead, self.block_list, self.block_heading,
+            self.block_text, self.block_up_button, self.block_down_button,
+            self.block_add_button, self.block_remove_button, self.notes,
+            self.save_button, self.cancel_button, self.export_button, self.regen_button,
         ):
             widget.setEnabled(not busy)
 

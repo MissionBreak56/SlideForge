@@ -13,7 +13,8 @@ Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis
 - Importação de modelos JSON personalizados, validados e sem execução de código externo.
 - Três níveis de profundidade: Equilibrado, Detalhado e Aprofundado.
 - Pesquisa na internet com links de referência.
-- Editor de apresentações, biblioteca local e exportação PPTX.
+- Editor estrutural de slides com edição individual de blocos, inclusão, exclusão, reordenação e duplicação de slides.
+- Biblioteca local e exportação PPTX com revisão automática antes da geração do arquivo.
 - Revisão automática antes da exportação: idioma, repetições, explicações, conclusões, encaixe de texto, imagens e coerência entre slides.
 - Interface clara/escura, com interruptor em Configurações.
 - Inferência local por CPU ou GPU Vulkan via llama.cpp.
@@ -33,7 +34,7 @@ Documentos são processados localmente, sem OCR. A importação aceita até 10 a
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.9.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.9.0\SlideForge; o EXE depende dos arquivos internos.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.10.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.10.0\SlideForge; o EXE depende dos arquivos internos.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).

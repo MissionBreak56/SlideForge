@@ -1,3 +1,12 @@
+## SlideForge 2.10.0
+
+### Edição estrutural de slides
+- Edite título, abertura, subtítulo e texto de cada bloco separadamente.
+- Adicione, remova e reordene blocos explicativos.
+- Duplique um slide mantendo seu conteúdo, composição e referências de imagem.
+- Reorganize slides e continue editando projetos anteriores sem migração manual.
+- Metadados adicionais dos blocos são mantidos ao salvar.
+
 ## SlideForge 2.9.0
 
 ### Modelos declarativos de apresentação

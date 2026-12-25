@@ -1,3 +1,12 @@
+## SlideForge 2.10.0
+
+### Fase 4: edição estrutural de slides
+- Os blocos explicativos agora são editados individualmente, com campos separados para subtítulo e explicação.
+- É possível adicionar, excluir e reordenar blocos sem reconstruir o texto manualmente em linhas.
+- Slides podem ser duplicados, preservando conteúdo, layout, imagens, créditos e demais metadados.
+- O salvamento preserva campos extras dos blocos e mantém `bullets` e `notes` sincronizados para projetos antigos.
+- O editor continua aceitando projetos legados que armazenam o conteúdo somente em `bullets`.
+
 ## SlideForge 2.9.0
 
 ### Fase 3: modelos declarativos de apresentação

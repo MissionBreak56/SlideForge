@@ -1,3 +1,11 @@
+## SlideForge 2.12.0
+
+### Exportação PDF
+- Escolha PDF ou PowerPoint após a revisão automática.
+- PDF panorâmico 16:9, com capa, slides, imagens, gráficos vetoriais e referências clicáveis.
+- O conteúdo textual permanece selecionável e pesquisável; não é exportado como uma captura de tela.
+- Exportação protegida por arquivo temporário e substituição atômica.
+
 ## SlideForge 2.11.0
 
 ### Gráficos e imagens

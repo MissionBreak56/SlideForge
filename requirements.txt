@@ -4,3 +4,4 @@ openai>=1.40,<2
 keyring>=24
 pillow>=10
 pypdf>=7.4,<8
+reportlab>=5.2,<6

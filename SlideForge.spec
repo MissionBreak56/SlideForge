@@ -5,18 +5,21 @@ import sys
 # Linux:   ./BUILD_LINUX.sh -> dist/SlideForge/SlideForge (+ .tar.gz)
 # Ou direto: python -m PyInstaller --noconfirm --clean SlideForge.spec (modo onedir)
 
+from PyInstaller.utils.hooks import collect_all
+
 if sys.platform == 'win32':
     KEYRING_IMPORTS = ['keyring.backends.Windows', 'win32ctypes.core']
 else:
     KEYRING_IMPORTS = ['keyring.backends.SecretService', 'keyring.backends.kwallet', 'secretstorage', 'jeepney']
 
+REPORTLAB_DATAS, REPORTLAB_BINARIES, REPORTLAB_HIDDEN = collect_all('reportlab')
 
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
-    datas=[('runtime/llama', 'runtime/llama'), ('presentation_templates.json', '.')],
-    hiddenimports=KEYRING_IMPORTS,
+    binaries=REPORTLAB_BINARIES,
+    datas=[('runtime/llama', 'runtime/llama'), ('presentation_templates.json', '.')] + REPORTLAB_DATAS,
+    hiddenimports=KEYRING_IMPORTS + REPORTLAB_HIDDEN,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

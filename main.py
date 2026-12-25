@@ -25,8 +25,34 @@ from themes import THEMES
 from textutils import word_count
 from generation import generate_plan, regenerate_slide, GenerationCancelled
 from pptx_export import make_pptx
+from pdf_export import make_pdf
 from quality_review import run_presentation_review
 from presentation_templates import list_templates, import_template_file, TemplateValidationError
+
+def export_presentation_file(parent, plan):
+    """Pergunta o formato de saída e exporta PPTX ou PDF."""
+    suggested = Path.home() / "Downloads" / (
+        clean_name(plan.get("title", "SlideForge")) + ".pptx"
+    )
+    path, selected_filter = QFileDialog.getSaveFileName(
+        parent,
+        "Exportar apresentação",
+        str(suggested),
+        "PowerPoint (*.pptx);;PDF (*.pdf)",
+    )
+    if not path:
+        return None
+    is_pdf = selected_filter.startswith("PDF") or path.lower().endswith(".pdf")
+    extension = ".pdf" if is_pdf else ".pptx"
+    target = Path(path)
+    if target.suffix.lower() != extension:
+        target = target.with_suffix(extension)
+    if is_pdf:
+        make_pdf(plan, target, plan.get("theme", "Midnight"))
+        return str(target), "PDF"
+    make_pptx(plan, target, plan.get("theme", "Midnight"))
+    return str(target), "PowerPoint editável"
+
 
 def ui_font_family():
     """Primeira fonte de interface disponível (Segoe UI no Windows; Ubuntu/Noto/DejaVu no Linux)."""
@@ -2073,22 +2099,20 @@ class Window(QMainWindow):
             final_plan = editor.plan
             try:
                 saved = save_edited_project(final_plan)
-                suggested = Path.home() / "Downloads" / (clean_name(final_plan.get("title", "SlideForge")) + ".pptx")
-                path, _ = QFileDialog.getSaveFileName(
-                    self, "Exportar apresentação", str(suggested), "PowerPoint (*.pptx)"
-                )
-                if path:
-                    if not path.lower().endswith(".pptx"):
-                        path += ".pptx"
-                    make_pptx(final_plan, Path(path), final_plan.get("theme", "Midnight"))
+                result = export_presentation_file(self, final_plan)
+                if result:
+                    path, format_label = result
                     self.library_page.refresh()
                     QMessageBox.information(
                         self, "Apresentação exportada",
-                        "PowerPoint editável criado.\n\n" + path + "\n\nProjeto salvo em:\n" + str(saved)
+                        format_label + " criado.\n\n" + path + "\n\nProjeto salvo em:\n" + str(saved)
                     )
-                    self.create_page.status.setText("Apresentação exportada: " + path)
+                    self.create_page.status.setText(format_label + " exportado: " + path)
                 else:
-                    QMessageBox.information(self, "Projeto salvo", "O projeto foi salvo para continuar editando:\n" + str(saved))
+                    QMessageBox.information(
+                        self, "Projeto salvo",
+                        "O projeto foi salvo para continuar editando:\n" + str(saved)
+                    )
                     self.library_page.refresh()
             except Exception as exc:
                 QMessageBox.critical(self, "Falha ao exportar", str(exc))
@@ -2111,13 +2135,13 @@ class Window(QMainWindow):
             if editor.exec() == QDialog.DialogCode.Accepted:
                 final_plan = editor.plan
                 saved = save_edited_project(final_plan)
-                suggested = Path.home() / "Downloads" / (clean_name(final_plan.get("title", "SlideForge")) + ".pptx")
-                out, _ = QFileDialog.getSaveFileName(self, "Exportar apresentação", str(suggested), "PowerPoint (*.pptx)")
-                if out:
-                    if not out.lower().endswith(".pptx"):
-                        out += ".pptx"
-                    make_pptx(final_plan, Path(out), final_plan.get("theme", "Midnight"))
-                    QMessageBox.information(self, "Exportação concluída", "Arquivo criado:\n" + out + "\nProjeto salvo:\n" + str(saved))
+                result = export_presentation_file(self, final_plan)
+                if result:
+                    out, format_label = result
+                    QMessageBox.information(
+                        self, "Exportação concluída",
+                        format_label + " criado:\n" + out + "\nProjeto salvo:\n" + str(saved)
+                    )
                 self.library_page.refresh()
         except Exception as exc:
             QMessageBox.critical(self, "Não foi possível abrir o projeto", str(exc))

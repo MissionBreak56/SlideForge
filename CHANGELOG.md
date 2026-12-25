@@ -1,3 +1,12 @@
+## SlideForge 2.12.0
+
+### Fase 6: exportação PDF
+- O editor e a biblioteca agora oferecem exportação PDF 16:9 além do PowerPoint.
+- O PDF mantém texto e gráficos em vetor, imagens com proporção preservada, temas, capa e mensagem final.
+- Referências aparecem em páginas próprias com links clicáveis para as fontes originais.
+- A gravação usa arquivo temporário e substituição atômica; um erro não deixa um PDF parcial no destino.
+- A distribuição PyInstaller coleta os módulos e recursos do ReportLab.
+
 ## SlideForge 2.11.0
 
 ### Fase 5: gráficos e imagens

@@ -5,6 +5,7 @@ import re
 import unicodedata
 import time
 import uuid
+from contextvars import ContextVar
 from datetime import datetime
 
 from local_ai import ensure_local_server
@@ -55,11 +56,46 @@ def make_client(settings, progress=None):
         progress("IA online selecionada para esta execução.")
     return OpenAI(base_url=base_url, api_key=settings.get("key") or "not-needed", timeout=600, max_retries=1), model
 
-def request_json(client, model, messages, max_tokens=1800, temperature=0.35):
-    response = client.chat.completions.create(
-        model=model, temperature=temperature, max_tokens=max_tokens,
-        response_format={"type": "json_object"}, messages=messages
+_ACTIVE_JSON_SCHEMA = ContextVar("slideforge_active_json_schema", default=None)
+
+
+def _schema_response_format(schema):
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "slideforge_response",
+            "strict": False,
+            "schema": schema,
+        },
+    }
+
+
+def _schema_not_supported(error):
+    """Identifica rejeições explícitas do formato estruturado sem mascarar falhas de conexão."""
+    details = " ".join((
+        str(error),
+        str(getattr(error, "body", "") or ""),
+        str(getattr(error, "response", "") or ""),
+    )).casefold()
+    markers = ("response_format", "json_schema", "json schema", "structured output")
+    unsupported = (
+        "not support", "unsupported", "does not support", "not supported",
+        "unknown parameter", "unrecognized", "not implemented", "invalid response_format",
+        "invalid json_schema",
     )
+    return any(marker in details for marker in markers) and any(
+        phrase in details for phrase in unsupported
+    )
+
+
+def _remember_schema_support(client, supported):
+    try:
+        setattr(client, "_slideforge_json_schema_supported", bool(supported))
+    except Exception:
+        pass
+
+
+def _parse_json_response(response):
     choice = response.choices[0]
     message = choice.message
     content = message.content
@@ -80,9 +116,7 @@ def request_json(client, model, messages, max_tokens=1800, temperature=0.35):
             f"A IA retornou conteúdo vazio (finalização: {finish_reason or 'não informada'}).{detail}"
         )
 
-    # Accept plain JSON and JSON embedded in a short Markdown wrapper, but
-    # never turn an empty response into an apparently valid empty object.
-    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw, flags=re.I)
+    cleaned = re.sub(r"^\s*\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60\s*$", "", raw, flags=re.I)
     decoder = json.JSONDecoder()
     try:
         data = json.loads(cleaned)
@@ -108,6 +142,132 @@ def request_json(client, model, messages, max_tokens=1800, temperature=0.35):
     if not isinstance(data, dict):
         raise ValueError("A IA retornou JSON, mas o conteúdo principal não é um objeto.")
     return data
+
+
+def request_json(client, model, messages, max_tokens=1800, temperature=0.35):
+    schema = _ACTIVE_JSON_SCHEMA.get()
+    cached_support = getattr(client, "_slideforge_json_schema_supported", None)
+    use_schema = isinstance(schema, dict) and cached_support is not False
+    request = {
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "messages": messages,
+    }
+
+    if use_schema:
+        try:
+            response = client.chat.completions.create(
+                **request, response_format=_schema_response_format(schema)
+            )
+        except Exception as exc:
+            if not _schema_not_supported(exc):
+                raise
+            _remember_schema_support(client, False)
+            response = client.chat.completions.create(
+                **request, response_format={"type": "json_object"}
+            )
+            return _parse_json_response(response)
+        else:
+            _remember_schema_support(client, True)
+            try:
+                return _parse_json_response(response)
+            except ValueError:
+                # Servidores antigos ou templates GGUF personalizados podem aceitar
+                # o parâmetro, mas ainda devolver JSON inválido. Recuar mantém o fluxo
+                # de validação e reparo já existente no SlideForge.
+                _remember_schema_support(client, False)
+                response = client.chat.completions.create(
+                    **request, response_format={"type": "json_object"}
+                )
+                return _parse_json_response(response)
+
+    response = client.chat.completions.create(
+        **request, response_format={"type": "json_object"}
+    )
+    return _parse_json_response(response)
+
+
+def request_json_with_schema(client, model, messages, schema, max_tokens=1800, temperature=0.35):
+    """Executa request_json com schema contextual sem alterar mocks e integrações existentes."""
+    token = _ACTIVE_JSON_SCHEMA.set(schema)
+    try:
+        return request_json(
+            client, model, messages, max_tokens=max_tokens, temperature=temperature
+        )
+    finally:
+        _ACTIVE_JSON_SCHEMA.reset(token)
+
+
+def _object_schema(properties):
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+def outline_chunk_json_schema(slide_count):
+    """Schema do bloco do roteiro com quantidade exata de slides."""
+    count = max(1, int(slide_count))
+    slide = _object_schema({
+        "title": {"type": "string", "minLength": 1},
+        "section": {"type": "string"},
+        "focus": {"type": "string", "minLength": 1},
+        "layout": {
+            "type": "string",
+            "enum": [
+                "image_right", "image_left", "banner", "three_columns",
+                "four_cards", "text_focus", "split_text",
+            ],
+        },
+    })
+    return _object_schema({
+        "slides": {
+            "type": "array",
+            "items": slide,
+            "minItems": count,
+            "maxItems": count,
+        },
+    })
+
+
+def slide_content_json_schema(block_count):
+    """Schema para um slide editorial e sua quantidade exata de blocos."""
+    count = max(1, int(block_count))
+    block = _object_schema({
+        "heading": {"type": "string"},
+        "text": {"type": "string", "minLength": 1},
+    })
+    slide = _object_schema({
+        "title": {"type": "string", "minLength": 1},
+        "section": {"type": "string"},
+        "layout": {
+            "type": "string",
+            "enum": [
+                "image_right", "image_left", "banner", "three_columns",
+                "four_cards", "text_focus", "split_text",
+            ],
+        },
+        "lead": {"type": "string", "minLength": 1},
+        "blocks": {
+            "type": "array",
+            "items": block,
+            "minItems": count,
+            "maxItems": count,
+        },
+        "takeaway": {"type": "string"},
+        "image_query": {"type": "string"},
+    })
+    return _object_schema({
+        "slides": {
+            "type": "array",
+            "items": slide,
+            "minItems": 1,
+            "maxItems": 1,
+        },
+    })
 
 def source_context_text(sources):
     if not sources:
@@ -677,12 +837,13 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
                     "Retorne exatamente um slide, com título e foco inéditos, e todos os campos obrigatórios."
                 )
             try:
-                data = request_json(
+                data = request_json_with_schema(
                     client, model,
                     [
                         {"role": "system", "content": outline_system},
                         {"role": "user", "content": attempt_prompt},
                     ],
+                    outline_chunk_json_schema(1),
                     max_tokens=550,
                     temperature=0.22,
                 )
@@ -885,8 +1046,9 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             ]
             chunk_tokens = min(1600, max(1100, expected_chunk_count * 250 + 300))
             try:
-                chunk_outline = request_json(
+                chunk_outline = request_json_with_schema(
                     client, model, messages,
+                    outline_chunk_json_schema(expected_chunk_count),
                     max_tokens=chunk_tokens + 300 * attempt,
                     temperature=0.2 if attempt else 0.3,
                 )
@@ -1179,8 +1341,9 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                 {"role": "user", "content": attempt_prompt},
             ]
             try:
-                batch_data = request_json(
+                batch_data = request_json_with_schema(
                     client, model, messages,
+                    slide_content_json_schema(rule["bullets"]),
                     max_tokens=content_tokens + 500 * attempt,  # mais espaço se a resposta anterior foi cortada
                     temperature=0.22 if attempt else 0.32,
                 )
@@ -1328,9 +1491,10 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
         if progress:
             progress(f"Regenerando slide {index + 1} (tentativa {attempt + 1}/3)...")
         try:
-            data = request_json(
+            data = request_json_with_schema(
                 client, model,
                 [{"role": "system", "content": system}, {"role": "user", "content": attempt_prompt}],
+                slide_content_json_schema(rule["bullets"]),
                 max_tokens=(1800 if depth == "Aprofundado" else 1500) + 400 * attempt,
                 temperature=0.2 if attempt else 0.3,
             )

@@ -1,3 +1,13 @@
+## SlideForge 2.7.0
+
+### Fase 1: saída estruturada por JSON Schema
+- O roteiro é gerado em blocos com schema JSON que define os campos obrigatórios, os layouts permitidos e a quantidade exata de slides.
+- O conteúdo de cada slide usa schema próprio, com quantidade exata de blocos conforme a profundidade selecionada.
+- Provedores compatíveis recebem response_format json_schema; quando o endpoint rejeita o formato, o SlideForge detecta a incompatibilidade e retorna ao modo JSON Object.
+- Se um servidor aceitar o parâmetro, mas um modelo ou template GGUF personalizado ainda devolver conteúdo inválido, o cliente também recua para JSON Object e guarda a capacidade detectada.
+- As validações de roteiro, idioma, citações, conteúdo e recuperação continuam ativas como segunda camada de segurança.
+- Falhas reais de conexão continuam sendo propagadas com mensagem clara; não são mascaradas pelo fallback.
+
 ## SlideForge 2.5.6
 
 ### Padr?o acad?mico de legibilidade em todos os layouts

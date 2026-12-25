@@ -1,3 +1,13 @@
+## SlideForge 2.13.0
+
+### Fase 7: CLI e API local
+- Adicionada CLI com comandos `generate`, `export`, `serve` e `--version`.
+- A CLI gera apresentações com as configurações locais, pesquisa opcional, documentos locais e modelos declarativos; também exporta projetos existentes para PPTX, PDF ou ambos.
+- Adicionada API HTTP local com `GET /v1/health`, `POST /v1/generate` e `POST /v1/export`.
+- Operações POST exigem token Bearer; o servidor usa loopback por padrão e aceita token configurado por variável de ambiente ou pela linha de comando.
+- Corpos de requisição são limitados a 4 MB; a API não aceita caminhos de documentos arbitrários e restringe imagens exportadas aos assets privados do aplicativo.
+- Exportação dupla pela API retorna um ZIP; geração é serializada para proteger o mecanismo de IA local.
+
 ## SlideForge 2.12.0
 
 ### Fase 6: exportação PDF

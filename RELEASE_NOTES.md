@@ -1,3 +1,13 @@
+## SlideForge 2.13.0
+
+### CLI e API local
+- Gere apresentações pelo terminal com `python cli.py generate`.
+- Exporte projetos existentes para PowerPoint, PDF ou ambos com `python cli.py export`.
+- Inicie uma API HTTP local autenticada com `python cli.py serve`.
+- Endpoints: health, geração de projeto e exportação de projeto.
+- Autenticação Bearer obrigatória para operações POST, limite de 4 MB e restrições de caminhos de imagens/documentos para não expor arquivos locais.
+- A API retorna PDF/PPTX diretamente ou ZIP quando ambos são solicitados.
+
 ## SlideForge 2.12.0
 
 ### Exportação PDF

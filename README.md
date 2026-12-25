@@ -36,13 +36,42 @@ Documentos são processados localmente, sem OCR. A importação aceita até 10 a
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.12.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.12.0\SlideForge; o EXE depende dos arquivos internos.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.13.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.13.0\SlideForge; o EXE depende dos arquivos internos.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).
 - Python 3.11.
 - Runtime llama.cpp (Windows ou Linux), com suporte Vulkan para aceleração GPU.
 - Modelo Qwen2.5-7B-Instruct GGUF Q4_K_M. O aplicativo baixa o modelo para %LOCALAPPDATA%\SlideForge\models.
+
+## Uso via terminal e API local
+
+O projeto também pode ser usado sem abrir a interface gráfica:
+
+```powershell
+python cli.py --help
+python cli.py generate --topic "Energia solar" --audience "Ensino médio" --slides 8 --format both
+python cli.py export --project "caminho/projeto.json" --format pdf
+```
+
+O comando `generate` usa as configurações locais do SlideForge, aceita documentos repetidos com `--document`, permite desativar a pesquisa com `--offline` e grava o projeto JSON na biblioteca local. `export` aceita `pptx`, `pdf` ou `both`.
+
+### API HTTP local
+
+Inicie o servidor com um token Bearer. O padrão é escutar somente em `127.0.0.1:8765`:
+
+```powershell
+$env:SLIDEFORGE_API_TOKEN = "seu-token-longo"
+python cli.py serve
+```
+
+No Linux/macOS, defina a mesma variável com `export SLIDEFORGE_API_TOKEN="seu-token-longo"`. Se não houver token configurado, o comando gera um token aleatório e o exibe uma vez no terminal.
+
+- `GET /v1/health`: estado e versão.
+- `POST /v1/generate`: gera um projeto JSON; exige `Authorization: Bearer TOKEN`.
+- `POST /v1/export`: recebe o objeto `project` e exporta `pptx`, `pdf` ou um ZIP com ambos; exige o mesmo cabeçalho.
+
+A API limita os corpos a 4 MB, serializa gerações para evitar concorrência no modelo local e não aceita caminhos de documentos enviados pelo cliente. Imagens de projetos enviados à API precisam estar na pasta privada de assets do SlideForge. Não há CORS, acesso a arquivos arbitrários nem serviço em nuvem. Para escutar fora do computador local, configure explicitamente um endereço de rede e proteja o token.
 
 ## Desenvolvimento
 1. Crie um ambiente virtual: py -3.11 -m venv .venv.

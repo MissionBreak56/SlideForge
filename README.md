@@ -71,7 +71,7 @@ No Linux/macOS, defina a mesma variável com `export SLIDEFORGE_API_TOKEN="seu-t
 - `POST /v1/generate`: gera um projeto JSON; exige `Authorization: Bearer TOKEN`.
 - `POST /v1/export`: recebe o objeto `project` e exporta `pptx`, `pdf` ou um ZIP com ambos; exige o mesmo cabeçalho.
 
-A API limita os corpos a 4 MB, serializa gerações para evitar concorrência no modelo local e não aceita caminhos de documentos enviados pelo cliente. Imagens de projetos enviados à API precisam estar na pasta privada de assets do SlideForge. Não há CORS, acesso a arquivos arbitrários nem serviço em nuvem. Para escutar fora do computador local, configure explicitamente um endereço de rede e proteja o token.
+A API limita os corpos a 4 MB, serializa gerações para evitar concorrência no modelo local e não aceita caminhos de documentos enviados pelo cliente. Imagens de projetos enviados à API precisam estar na pasta privada de assets do SlideForge. Não há CORS, acesso a arquivos arbitrários nem serviço em nuvem. A API HTTP não oferece TLS: mantenha-a no loopback por padrão e não exponha a porta diretamente à internet. Para acesso em rede, use uma VPN ou um proxy reverso com HTTPS e autenticação adicional.
 
 ## Desenvolvimento
 1. Crie um ambiente virtual: py -3.11 -m venv .venv.
@@ -102,7 +102,7 @@ Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `r
 - Os testes simulados não substituem uma geração completa com o modelo real.
 
 ## Release
-Envie uma tag `vX.Y.Z` (`git tag v2.9.0 && git push origin v2.9.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
+Envie a tag `v2.13.0` (`git tag v2.13.0 && git push origin v2.13.0`) para publicar esta versão. O workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases. Para versões futuras, repita o processo com a tag correspondente ao campo `version.py`.
 
 ## Licença
 MIT (veja `LICENSE`).

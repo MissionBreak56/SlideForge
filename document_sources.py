@@ -211,7 +211,10 @@ def _split_chunks(text):
 
 def _rank_chunks(chunks, query):
     query_terms = Counter(_tokenize(query))
-    tokenized = [Counter(_tokenize(item["text"])) for item in chunks]
+    tokenized = [
+        Counter(_tokenize(item.get("text", item.get("snippet", ""))))
+        for item in chunks
+    ]
     if not chunks:
         return []
     document_frequency = Counter()

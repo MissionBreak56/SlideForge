@@ -26,6 +26,7 @@ from textutils import word_count
 from generation import generate_plan, regenerate_slide, GenerationCancelled
 from pptx_export import make_pptx
 from quality_review import run_presentation_review
+from presentation_templates import list_templates, import_template_file, TemplateValidationError
 
 def ui_font_family():
     """Primeira fonte de interface disponível (Segoe UI no Windows; Ubuntu/Noto/DejaVu no Linux)."""
@@ -642,10 +643,14 @@ class CreatePage(QWidget):
             "Graduação", "Profissional", "Público geral"
         ])
         self.presentation_type = QComboBox()
-        self.presentation_type.addItems([
-            "Aula / conteúdo didático", "Relatório", "Apresentação executiva",
-            "Resumo de estudo", "Linha do tempo", "Seminário acadêmico"
-        ])
+        self.template_description = QLabel()
+        self.template_description.setObjectName("MutedLabel")
+        self.template_description.setWordWrap(True)
+        self.import_template_button = QPushButton("Importar modelo JSON")
+        self.import_template_button.clicked.connect(self.import_template)
+        self.reload_templates()
+        self.presentation_type.currentIndexChanged.connect(self.update_template_description)
+        self.update_template_description()
         self.count = QSpinBox()
         self.count.setRange(3, 24)
         self.count.setValue(12)
@@ -658,13 +663,15 @@ class CreatePage(QWidget):
         grid.addWidget(self.field("Tema principal"), 0, 0)
         grid.addWidget(self.topic, 1, 0, 1, 2)
         grid.addWidget(self.field("Público"), 2, 0)
-        grid.addWidget(self.field("Tipo de apresentação"), 2, 1)
+        grid.addWidget(self.field("Modelo de apresentação"), 2, 1)
         grid.addWidget(self.audience, 3, 0)
         grid.addWidget(self.presentation_type, 3, 1)
-        grid.addWidget(self.field("Slides de conteúdo"), 4, 0)
-        grid.addWidget(self.field("Profundidade"), 4, 1)
-        grid.addWidget(self.count, 5, 0)
-        grid.addWidget(self.depth, 5, 1)
+        grid.addWidget(self.template_description, 4, 1)
+        grid.addWidget(self.import_template_button, 5, 1)
+        grid.addWidget(self.field("Slides de conteúdo"), 6, 0)
+        grid.addWidget(self.field("Profundidade"), 6, 1)
+        grid.addWidget(self.count, 7, 0)
+        grid.addWidget(self.depth, 7, 1)
         form.addLayout(grid)
         self.extra = QTextEdit()
         self.extra.setPlaceholderText(
@@ -796,6 +803,47 @@ class CreatePage(QWidget):
         layout.addStretch()
         return row
 
+    def reload_templates(self, selected_id=None):
+        templates = list_templates()
+        self._templates_by_id = {item["id"]: item for item in templates}
+        current = selected_id or (
+            self.presentation_type.currentData() if self.presentation_type.count() else None
+        )
+        self.presentation_type.blockSignals(True)
+        self.presentation_type.clear()
+        for item in templates:
+            self.presentation_type.addItem(item["name"], item["id"])
+        target = self.presentation_type.findData(current) if current else -1
+        if target < 0:
+            target = self.presentation_type.findData("aula-didatica")
+        self.presentation_type.setCurrentIndex(max(0, target))
+        self.presentation_type.blockSignals(False)
+        self.update_template_description()
+
+    def update_template_description(self, *_):
+        template = getattr(self, "_templates_by_id", {}).get(self.presentation_type.currentData())
+        if template is None:
+            self.template_description.setText("")
+            return
+        stages = " → ".join(template["sequence"])
+        self.template_description.setText(template["description"] + "\nSequência: " + stages)
+
+    def import_template(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importar modelo declarativo", str(Path.home()), "Modelo JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            template = import_template_file(path)
+            self.reload_templates(template["id"])
+            QMessageBox.information(
+                self, "Modelo importado",
+                f"'{template['name']}' foi adicionado à lista de modelos locais.",
+            )
+        except (TemplateValidationError, OSError) as exc:
+            QMessageBox.warning(self, "Não foi possível importar o modelo", str(exc))
+
     def select_theme(self, theme):
         self.theme = theme
         for name, tile in self.tiles.items():
@@ -852,6 +900,7 @@ class CreatePage(QWidget):
             "use_web": self.web_search.isChecked(),
             "depth": self.depth.currentText(),
             "presentation_type": self.presentation_type.currentText(),
+            "template_id": self.presentation_type.currentData(),
             "documents": list(self.document_paths),
         }
         self.generate_requested.emit(payload)
@@ -1711,7 +1760,8 @@ class Window(QMainWindow):
         args = (
             self.settings, payload["topic"], payload["audience"], payload["count"],
             payload["theme"], payload["extra"], payload["use_web"],
-            payload["depth"], payload["presentation_type"], payload.get("documents", [])
+            payload["depth"], payload["presentation_type"], payload.get("documents", []),
+            payload.get("template_id")
         )
         self.worker = Worker(generate_plan, args)
         self.worker.done.connect(self.generation_done)

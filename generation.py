@@ -15,6 +15,7 @@ import storage
 from storage import clean_name
 from textutils import word_count, sentence_count
 from document_sources import load_document_sources, DocumentImportCancelled
+from presentation_templates import resolve_template, template_for_position, layout_for_position
 
 
 class GenerationCancelled(Exception):
@@ -209,19 +210,25 @@ def _object_schema(properties):
     }
 
 
-def outline_chunk_json_schema(slide_count):
-    """Schema do bloco do roteiro com quantidade exata de slides."""
+def outline_chunk_json_schema(slide_count, allowed_layouts=None):
+    """Schema do bloco do roteiro com quantidade exata de slides e layouts permitidos."""
     count = max(1, int(slide_count))
+    layouts = [
+        item for item in (
+            allowed_layouts or [
+                "image_right", "image_left", "banner", "three_columns",
+                "four_cards", "text_focus", "split_text",
+            ]
+        )
+        if item in EDITORIAL_LAYOUTS
+    ] or ["image_right"]
     slide = _object_schema({
         "title": {"type": "string", "minLength": 1},
         "section": {"type": "string"},
         "focus": {"type": "string", "minLength": 1},
         "layout": {
             "type": "string",
-            "enum": [
-                "image_right", "image_left", "banner", "three_columns",
-                "four_cards", "text_focus", "split_text",
-            ],
+            "enum": layouts,
         },
     })
     schema = _object_schema({
@@ -239,9 +246,18 @@ def outline_chunk_json_schema(slide_count):
     return schema
 
 
-def slide_content_json_schema(block_count):
+def slide_content_json_schema(block_count, allowed_layouts=None):
     """Schema para um slide editorial e sua quantidade exata de blocos."""
     count = max(1, int(block_count))
+    layouts = [
+        item for item in (
+            allowed_layouts or [
+                "image_right", "image_left", "banner", "three_columns",
+                "four_cards", "text_focus", "split_text",
+            ]
+        )
+        if item in EDITORIAL_LAYOUTS
+    ] or ["image_right"]
     block = _object_schema({
         "heading": {"type": "string"},
         "text": {"type": "string", "minLength": 1},
@@ -251,10 +267,7 @@ def slide_content_json_schema(block_count):
         "section": {"type": "string"},
         "layout": {
             "type": "string",
-            "enum": [
-                "image_right", "image_left", "banner", "three_columns",
-                "four_cards", "text_focus", "split_text",
-            ],
+            "enum": layouts,
         },
         "lead": {"type": "string", "minLength": 1},
         "blocks": {
@@ -447,7 +460,7 @@ LEGACY_LAYOUTS = {
 }
 
 
-def validate_outline(data, count):
+def validate_outline(data, count, allowed_layouts=None):
     errors = []
     if not isinstance(data, dict):
         return ["A resposta do roteiro não é um objeto JSON."]
@@ -500,7 +513,11 @@ def validate_outline(data, count):
         layout = str(item.get("layout", "image_right")).strip().lower()
         if layout in LEGACY_LAYOUTS:
             layout = LEGACY_LAYOUTS[layout]
-        item["layout"] = layout if layout in EDITORIAL_LAYOUTS else "image_right"
+        permitted = {
+            value for value in (allowed_layouts or EDITORIAL_LAYOUTS)
+            if value in EDITORIAL_LAYOUTS
+        } or {"image_right"}
+        item["layout"] = layout if layout in permitted else sorted(permitted)[0]
     return errors
 
 
@@ -619,9 +636,14 @@ def validate_slide_batch(data, expected, depth, final_attempt=False):
         elif not str(slide.get("title", "")).strip():
             errors.append(f"Slide {i}: título ausente.")
 
+        expected_layout = str(expected_item.get("layout", "")).strip().lower()
+        expected_layout = LEGACY_LAYOUTS.get(expected_layout, expected_layout)
         layout = str(slide.get("layout", expected_item.get("layout", "image_right"))).strip().lower()
         layout = LEGACY_LAYOUTS.get(layout, layout)
-        slide["layout"] = layout if layout in EDITORIAL_LAYOUTS else "image_right"
+        if expected_layout in EDITORIAL_LAYOUTS:
+            slide["layout"] = expected_layout
+        else:
+            slide["layout"] = layout if layout in EDITORIAL_LAYOUTS else "image_right"
 
         raw_blocks = slide.get("blocks")
         structured = isinstance(raw_blocks, list) and bool(raw_blocks)
@@ -789,7 +811,7 @@ def validate_citations(slides, source_count):
 
 def _recover_outline_chunk(client, model, outline_system, topic, audience,
                           presentation_type, count, start, end, already_planned,
-                          progress=None, cancelled=None):
+                          allowed_layouts=None, template=None, progress=None, cancelled=None):
     """Recover a failed multi-slide outline block using focused one-slide requests."""
     recovered = []
 
@@ -819,12 +841,13 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
             "Não antecipe a conclusão, exceto quando este for o último slide.\n"
             "Slides anteriores já planejados (contexto, não copie):\n"
             + json.dumps(sequence_context, ensure_ascii=False)
+            + "\nModelo estrutural: " + str((template or {}).get("name", presentation_type)) + ". "
+            + "Orientação: " + str((template or {}).get("outline_guidance", "")) + "\n"
             + "\nCrie somente UM slide de conteúdo, com título específico, seção, foco exclusivo "
-            "e uma composição editorial adequada ao assunto. Escolha entre image_right, image_left, "
-            "banner, three_columns, four_cards, text_focus ou split_text.\n"
+            "e uma composição editorial permitida pelo modelo.\n"
             "Retorne somente JSON válido neste formato: "
             "{\"slides\":[{\"title\":\"...\",\"section\":\"...\","
-            "\"focus\":\"...\",\"layout\":\"image_right|image_left|banner|three_columns|four_cards|text_focus|split_text\"}]}. "
+            "\"focus\":\"...\",\"layout\":\"layout permitido\"}]}. "
             "A lista slides deve conter exatamente um elemento objeto. Não retorne lista vazia, "
             "comentários, markdown, texto extra, fontes ou citações."
         )
@@ -851,12 +874,12 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
                         {"role": "system", "content": outline_system},
                         {"role": "user", "content": attempt_prompt},
                     ],
-                    outline_chunk_json_schema(1),
+                    outline_chunk_json_schema(1, allowed_layouts),
                     max_tokens=550,
                     temperature=0.22,
                 )
                 responded = True
-                issues = validate_outline(data, 1)
+                issues = validate_outline(data, 1, allowed_layouts)
                 items = data.get("slides", []) if isinstance(data, dict) else []
                 if len(items) == 1 and isinstance(items[0], dict) and not issues:
                     item = items[0]
@@ -898,7 +921,7 @@ def _recover_outline_chunk(client, model, outline_system, topic, audience,
 
 def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                   depth="Detalhado", presentation_type="Aula / conteúdo didático",
-                  document_paths=None, progress=None, cancelled=None):
+                  document_paths=None, template_id=None, progress=None, cancelled=None):
     topic = str(topic).strip()
     if not topic:
         raise ValueError("Informe o tema da apresentação.")
@@ -911,6 +934,12 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
     depth = depth if depth in DEPTH_RULES else "Detalhado"
     theme = theme if theme in THEMES else "Midnight"
     rule = DEPTH_RULES[depth]
+    template = resolve_template(
+        template_id=template_id,
+        presentation_type=presentation_type,
+    )
+    presentation_type = template["presentation_type"]
+    allowed_layouts = template["allowed_layouts"]
     try:
         local_sources, source_warnings = load_document_sources(
             document_paths or [], query=f"{topic} {extra or ''}",
@@ -962,38 +991,25 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         "quatro cartões para exemplos e text_focus para raciocínios que exigem espaço. "
         "Cada slide deve acrescentar conhecimento específico. Não coloque fontes nem tópicos nesta etapa."
     )
-    presentation_guidance = {
-        "Aula / conteúdo didático": (
-            "Estruture como uma aula: ative conhecimentos prévios, apresente conceitos em ordem crescente, "
-            "inclua exemplos concretos e encerre com síntese e aplicação."
-        ),
-        "Relatório": (
-            "Estruture como relatório: contexto e objetivo, método ou critérios, evidências, análise, "
-            "limitações e conclusões apoiadas no material disponível."
-        ),
-        "Apresentação executiva": (
-            "Priorize decisão e impacto: contexto, problema, evidências, alternativas, riscos, "
-            "recomendação fundamentada e próximos passos."
-        ),
-        "Resumo de estudo": (
-            "Organize para revisão: conceitos-chave, relações entre conceitos, exemplos, distinções, "
-            "erros comuns e síntese para memorização."
-        ),
-        "Linha do tempo": (
-            "Use sequência cronológica rigorosa. Em cada etapa, explique o que mudou, por que mudou "
-            "e quais consequências levaram ao evento seguinte."
-        ),
-        "Seminário acadêmico": (
-            "Apresente problema ou pergunta de pesquisa, conceitos e contexto, argumentos, evidências, "
-            "perspectivas divergentes, limitações e conclusão."
-        ),
-    }.get(presentation_type, "Mantenha uma narrativa coerente e adequada ao público.")
+    outline_system = outline_system.replace(
+        "image_right|image_left|banner|three_columns|four_cards|text_focus|split_text",
+        "|".join(allowed_layouts),
+    )
+    outline_system = outline_system.replace(
+        "Varie a composição ao longo da apresentação; não repita o mesmo layout em slides consecutivos. ",
+        "Siga a sequência visual declarada no modelo estrutural selecionado. ",
+    )
+    presentation_guidance = template["outline_guidance"]
+    template_sequence = " → ".join(template["sequence"])
+
     outline_base_prompt = (
         LANGUAGE_INSTRUCTION + "\n"
         + f"Tema: {topic}\nPúblico: {audience}\nTipo: {presentation_type}\n"
-        f"Orientação específica do formato: {presentation_guidance}\n"
+        f"Orientação específica do modelo: {presentation_guidance}\n"
+        f"Sequência estrutural sugerida: {template_sequence}\n"
         f"Quantidade total obrigatória: {count} slides de conteúdo.\nProfundidade: {depth}.\n"
         f"Orientações: {extra or 'Nenhuma'}\n"
+        "Respeite a sequência declarativa do modelo, adaptando a quantidade de etapas ao número de slides. "
         "Planeje uma narrativa completa, com introdução, desenvolvimento e síntese. "
         "Em temas históricos, organize cronologia, contexto, atores, mudanças e consequências, "
         "sem inverter datas ou atribuir causalidade incorreta. Inclua temas frequentemente omitidos "
@@ -1015,6 +1031,12 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             + f"\nBLOCO {chunk_index}/{outline_total_chunks}. "
             + f"Crie somente os slides de conteúdo nas posições {start + 1} a {end} "
             + f"de um total de {count}. Retorne exatamente {expected_chunk_count} objetos em 'slides'.\n"
+            + "Etapas esperadas para este bloco: "
+            + " | ".join(
+                f"slide {position}: {template_for_position(template, position, count)}"
+                for position in range(start + 1, end + 1)
+            )
+            + "\n"
         )
         if outline_slides:
             already_planned = [
@@ -1064,7 +1086,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             try:
                 chunk_outline = request_json_with_schema(
                     client, model, messages,
-                    outline_chunk_json_schema(expected_chunk_count),
+                    outline_chunk_json_schema(expected_chunk_count, allowed_layouts),
                     max_tokens=chunk_tokens + 300 * attempt,
                     temperature=0.2 if attempt else 0.3,
                 )
@@ -1084,7 +1106,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                     "slides": chunk_outline.get("slides", [])
                     if isinstance(chunk_outline, dict) else []
                 }
-                chunk_errors = validate_outline(validated_chunk, expected_chunk_count)
+                chunk_errors = validate_outline(validated_chunk, expected_chunk_count, allowed_layouts)
                 if isinstance(chunk_outline, dict):
                     chunk_outline["slides"] = validated_chunk.get("slides", [])
                 if not chunk_errors:
@@ -1121,7 +1143,8 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
                     recovered_slides = _recover_outline_chunk(
                         client, model, outline_system, topic, audience,
                         presentation_type, count, start + len(kept), end,
-                        list(outline_slides) + kept, progress, cancelled
+                        list(outline_slides) + kept, allowed_layouts, template,
+                        progress, cancelled
                     )
                 except GenerationCancelled:
                     raise
@@ -1178,7 +1201,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             replacement_items = _recover_outline_chunk(
                 client, model, outline_system, topic, audience,
                 presentation_type, count, zero_index, zero_index + 1,
-                repaired_outline, progress, cancelled
+                repaired_outline, allowed_layouts, template, progress, cancelled
             )
             item = _unique_outline_item(
                 replacement_items[0], used_titles, used_focuses, zero_index + 1, topic
@@ -1191,7 +1214,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         "subtitle": outline_subtitle,
         "slides": outline_slides,
     }
-    last_outline_errors = validate_outline(outline, count)
+    last_outline_errors = validate_outline(outline, count, allowed_layouts)
     if last_outline_errors and len(outline_slides) == count:
         # Último ajuste automático antes de desistir: diferencia o que ainda estiver repetido.
         used_titles, used_focuses, adjusted = set(), set(), []
@@ -1202,18 +1225,23 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             adjusted.append(unique)
         outline_slides = adjusted
         outline["slides"] = adjusted
-        last_outline_errors = validate_outline(outline, count)
+        last_outline_errors = validate_outline(outline, count, allowed_layouts)
     if last_outline_errors:
         raise ValueError(
             "A IA montou blocos com títulos ou focos repetidos:\n- "
             + "\n- ".join(last_outline_errors)
         )
 
+    # A sequência de layouts pertence ao modelo declarativo, não à improvisação da IA.
+    for position, item in enumerate(outline["slides"]):
+        item["layout"] = layout_for_position(template, position)
+
     plan = {
         "title": str(outline.get("title", topic)).strip()[:120],
         "subtitle": str(outline.get("subtitle", "")).strip()[:220],
         "topic": topic, "audience": audience, "theme": theme,
         "depth": depth, "presentation_type": presentation_type,
+        "template_id": template["id"], "template": template,
         "sources": sources, "research_status": research_status, "slides": [],
         "source_warnings": source_warnings
     }
@@ -1273,7 +1301,9 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         batch_prompt = (
             LANGUAGE_INSTRUCTION + "\n"
             + f"Tema: {topic}. Público: {audience}. Tipo: {presentation_type}.\n"
-            f"Formato: {presentation_guidance}\n"
+            f"Orientação do modelo: {template['slide_guidance']}\n"
+            f"Sequência estrutural: {template_sequence}\n"
+            f"Etapa deste slide: {template_for_position(template, start + 1, count)}\n"
             f"Profundidade: {depth}. Instruções adicionais: {extra or 'Nenhuma'}.\n"
             f"Contexto narrativo: o slide anterior foi '{previous_title}' e o próximo será '{next_title}'.\n"
             f"Título obrigatório: {batch_outline[0].get('title', '')}.\n"
@@ -1360,7 +1390,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
             try:
                 batch_data = request_json_with_schema(
                     client, model, messages,
-                    slide_content_json_schema(rule["bullets"]),
+                    slide_content_json_schema(rule["bullets"], [requested_layout]),
                     max_tokens=content_tokens + 500 * attempt,  # mais espaço se a resposta anterior foi cortada
                     temperature=0.22 if attempt else 0.32,
                 )
@@ -1403,7 +1433,7 @@ def generate_plan(settings, topic, audience, count, theme, extra, use_web=True,
         for slide, outline_item in zip(batch_data["slides"], batch_outline):
             slide["section"] = slide.get("section") or outline_item.get("section", "")
             slide["title"] = outline_item["title"]
-            slide["layout"] = slide.get("layout", outline_item.get("layout", "standard"))
+            slide["layout"] = outline_item.get("layout") or slide.get("layout", "image_right")
             plan["slides"].append(slide)
 
         # Persist every completed content block so an interruption never loses
@@ -1469,6 +1499,11 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
     client, model = make_client(settings, progress)
     depth = plan.get("depth", "Detalhado")
     rule = DEPTH_RULES.get(depth, DEPTH_RULES["Detalhado"])
+    template = resolve_template(
+        template_id=plan.get("template_id"),
+        presentation_type=plan.get("presentation_type"),
+        snapshot=plan.get("template"),
+    )
     current = plan["slides"][index]
     other_titles = [x.get("title", "") for i, x in enumerate(plan["slides"]) if i != index]
     sources = plan.get("sources", [])
@@ -1480,15 +1515,18 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
     prompt = (
         LANGUAGE_INSTRUCTION + "\n"
         + f"Tema: {plan.get('topic','')}\nPúblico: {plan.get('audience','')}\n"
-        f"Profundidade: {depth}\nTítulo exato: {current.get('title','')}\n"
+        f"Profundidade: {depth}\nModelo: {template['name']}\n"
+        f"Orientação: {template['slide_guidance']}\n"
+        f"Etapa estrutural: {template_for_position(template, index + 1, len(plan.get('slides', [])))}\n"
+        f"Título exato: {current.get('title','')}\n"
         f"Foco: {current.get('focus','')}\nSeção: {current.get('section','')}\n"
         f"Não repetir estes outros slides: {other_titles}\n"
         f"Composição obrigatória: {current.get('layout', 'image_right')}\n"
         f"Fontes e trechos: {source_context_text(sources)}\n"
         f"Retorne JSON {{\"slides\":[{{\"title\":\"...\",\"section\":\"...\","
-        "\"layout\":\"image_right|image_left|banner|three_columns|four_cards|text_focus|split_text\","
-        "\"lead\":\"abertura contextual\",\"blocks\":[{{\"heading\":\"subtítulo\",\"text\":\"parágrafo\"}}],"
-        "\"takeaway\":\"mensagem final\",\"image_query\":\"busca visual ou vazio\"}}]}}. "
+        f"\"layout\":\"{current.get('layout', 'image_right')}\","
+        "\"lead\":\"abertura contextual\",\"blocks\":[{\"heading\":\"subtítulo\",\"text\":\"parágrafo\"}],"
+        "\"takeaway\":\"mensagem final\",\"image_query\":\"busca visual ou vazio\"}]}. "
         f"Preserve exatamente o título {current.get('title','')!r}. "
         f"Use {rule['bullets']} blocos explicativos, com {rule['block_min']} a {rule['block_max']} palavras em cada texto. "
         f"Escreva lead contextual e takeaway com {rule['notes']}. "
@@ -1511,7 +1549,7 @@ def regenerate_slide(settings, plan, index, progress=None, cancelled=None):
             data = request_json_with_schema(
                 client, model,
                 [{"role": "system", "content": system}, {"role": "user", "content": attempt_prompt}],
-                slide_content_json_schema(rule["bullets"]),
+                slide_content_json_schema(rule["bullets"], [current.get("layout", "image_right")]),
                 max_tokens=(1800 if depth == "Aprofundado" else 1500) + 400 * attempt,
                 temperature=0.2 if attempt else 0.3,
             )

@@ -1,9 +1,9 @@
-## SlideForge 2.8.0
+## SlideForge 2.9.0
 
-### Documentos locais como fontes
-- Importe PDF, DOCX, PPTX, TXT e Markdown diretamente na tela Criar.
-- Trechos relevantes são selecionados localmente e usados como contexto para a geração.
-- As citações identificam página, slide, parágrafo ou linhas.
-- A extração não usa OCR nem envia arquivos inteiros a serviços externos. No modo API, os trechos selecionados são enviados ao provedor configurado.
-- Limites de arquivos, tamanho e texto evitam importações excessivas.
-- Fontes de documentos e da web aparecem juntas nas referências do PowerPoint.
+### Modelos declarativos de apresentação
+- Seis modelos estruturais prontos para aula, relatório, apresentação executiva, resumo de estudo, linha do tempo e seminário acadêmico.
+- Cada modelo define progressão narrativa, etapas esperadas, layouts permitidos e sequência visual.
+- Importe modelos JSON próprios sem plugins, scripts ou execução de código externo.
+- O SlideForge valida o arquivo antes de instalá-lo em `~/.slideforge/templates`.
+- Projetos guardam uma cópia do modelo usado para preservar o comportamento ao reabrir e regenerar slides.
+- Projetos antigos continuam compatíveis e recebem o modelo equivalente ao seu tipo de apresentação.

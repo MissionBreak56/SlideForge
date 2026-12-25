@@ -1,3 +1,14 @@
+## SlideForge 2.9.0
+
+### Fase 3: modelos declarativos de apresentação
+- As seis estruturas narrativas foram movidas para um catálogo JSON versionado, separado do código de geração.
+- Cada modelo define orientação narrativa, sequência de etapas, layouts permitidos e ritmo visual dos slides.
+- A seleção do modelo controla o roteiro e restringe as opções de layout do JSON Schema.
+- O layout de cada slide é aplicado deterministicamente a partir da sequência declarada; geração e regeneração preservam a composição definida.
+- Modelos JSON personalizados podem ser importados e ficam em `~/.slideforge/templates`; o conteúdo é validado e nunca executado.
+- Cada projeto guarda uma cópia do modelo utilizado, para manter o comportamento ao reabrir ou regenerar slides.
+- Projetos antigos sem identificador de modelo continuam usando a estrutura equivalente ao campo `presentation_type`.
+
 ## SlideForge 2.8.0
 
 ### Fase 2: documentos locais como fontes

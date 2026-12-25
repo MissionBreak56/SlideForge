@@ -15,7 +15,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('runtime/llama', 'runtime/llama')],
+    datas=[('runtime/llama', 'runtime/llama'), ('presentation_templates.json', '.')],
     hiddenimports=KEYRING_IMPORTS,
     hookspath=[],
     hooksconfig={},

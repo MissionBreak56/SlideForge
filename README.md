@@ -5,10 +5,12 @@ Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis
 ## Recursos
 - Saída estruturada por JSON Schema para roteiro e conteúdo, com detecção de suporte e fallback automático para provedores incompatíveis.
 - Importação local de PDF, DOCX, PPTX, TXT e Markdown, com recuperação de trechos relevantes e citações por página, slide, parágrafo ou linhas.
-- Geração estruturada de 3 a 24 slides em padrão editorial: abertura contextual, blocos explicativos com subtítulos e mensagem final.
+- Geração estruturada de 3 a 24 slides em padrão editorial, com modelos declarativos que definem sequência narrativa e ordem visual.
 - Sete composições visuais variáveis: imagens laterais, banner, três colunas, quatro cartões, foco textual e duas perspectivas.
 - Imagens de licença aberta consultadas no Openverse, com atribuição e links de origem/licença no PowerPoint.
 - Dez temas visuais para PowerPoint.
+- Seis modelos prontos: aula, relatório, apresentação executiva, resumo de estudo, linha do tempo e seminário acadêmico.
+- Importação de modelos JSON personalizados, validados e sem execução de código externo.
 - Três níveis de profundidade: Equilibrado, Detalhado e Aprofundado.
 - Pesquisa na internet com links de referência.
 - Editor de apresentações, biblioteca local e exportação PPTX.
@@ -25,11 +27,13 @@ Aplicativo para Windows e Linux para criar apresentações PowerPoint editáveis
 ## Inicialização otimizada
 A distribuição é compilada em modo onedir. O executável abre diretamente, sem extrair todo o pacote a cada inicialização, como acontece no modo onefile.
 
+Modelos personalizados são guardados em `~/.slideforge/templates` (Windows: `%USERPROFILE%\.slideforge\templates`). Importe um JSON com um único objeto de modelo; o SlideForge valida identificadores, campos, etapas e layouts suportados antes de adicioná-lo. Cada projeto grava uma cópia das regras do modelo para preservar o comportamento ao reabrir ou regenerar slides.
+
 Documentos são processados localmente, sem OCR. A importação aceita até 10 arquivos, com limite de 20 MB por arquivo, 60 MB no total, 250 páginas por PDF e limites de texto extraído. O modo PDF identifica páginas; PPTX identifica slides; TXT/Markdown identificam linhas; DOCX usa intervalos de parágrafos porque a paginação depende do editor. Somente os trechos selecionados entram no contexto da IA. No modo API, esses trechos são enviados ao provedor configurado.
 
 O inventário de dispositivos Vulkan é feito em segundo plano somente quando Configurações é aberta. As bibliotecas OpenAI e PowerPoint são carregadas apenas quando a geração ou exportação é solicitada.
 
-Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.8.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.7.0\SlideForge; o EXE depende dos arquivos internos.
+Abra com ABRIR_SLIDEFORGE.bat ou execute dist\SlideForge-2.9.0\SlideForge\SlideForge.exe. Mantenha toda a pasta dist\SlideForge-2.9.0\SlideForge; o EXE depende dos arquivos internos.
 
 ## Requisitos de desenvolvimento
 - Windows 10/11 x64 ou Linux x86_64 (glibc 2.35+).
@@ -66,7 +70,7 @@ Execute `python -m pytest` (os testes de interface rodam em modo offscreen) e `r
 - Os testes simulados não substituem uma geração completa com o modelo real.
 
 ## Release
-Envie uma tag `vX.Y.Z` (`git tag v2.7.0 && git push origin v2.7.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
+Envie uma tag `vX.Y.Z` (`git tag v2.9.0 && git push origin v2.9.0`): o workflow `.github/workflows/release.yml` roda os testes, baixa o runtime llama.cpp (Vulkan), compila com PyInstaller e publica o ZIP do Windows e o `.tar.gz` do Linux na página de Releases.
 
 ## Licença
 MIT (veja `LICENSE`).

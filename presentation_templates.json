@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "templates": [
+    {
+      "id": "aula-didatica",
+      "name": "Aula / conteúdo didático",
+      "presentation_type": "Aula / conteúdo didático",
+      "description": "Apresenta conceitos em progressão, exemplos concretos, aplicações e síntese.",
+      "outline_guidance": "Estruture como uma aula: ative conhecimentos prévios, apresente conceitos em ordem crescente, inclua exemplos concretos, aplicações e encerre com síntese.",
+      "slide_guidance": "Explique o conceito com linguagem didática. Relacione definição, funcionamento e exemplo prático, sem repetir o texto de abertura.",
+      "sequence": [
+        "Contexto e conhecimentos prévios",
+        "Conceitos fundamentais",
+        "Funcionamento e relações",
+        "Exemplos e aplicações",
+        "Síntese e aprendizagem"
+      ],
+      "allowed_layouts": [
+        "image_right",
+        "image_left",
+        "banner",
+        "three_columns",
+        "four_cards",
+        "text_focus",
+        "split_text"
+      ],
+      "layout_sequence": [
+        "image_right",
+        "three_columns",
+        "four_cards",
+        "text_focus",
+        "image_left",
+        "split_text",
+        "banner"
+      ],
+      "version": 1
+    },
+    {
+      "id": "relatorio",
+      "name": "Relatório",
+      "presentation_type": "Relatório",
+      "description": "Organiza contexto, critérios, evidências, análise, limitações e conclusões.",
+      "outline_guidance": "Estruture como relatório: contexto e objetivo, método ou critérios, evidências, análise, limitações e conclusões sustentadas pelo material disponível.",
+      "slide_guidance": "Diferencie fatos, evidências, interpretação e limitações. Não transforme uma hipótese em conclusão nem apresente dado sem fonte.",
+      "sequence": [
+        "Contexto e objetivo",
+        "Método e critérios",
+        "Evidências e resultados",
+        "Análise e limitações",
+        "Conclusões fundamentadas"
+      ],
+      "allowed_layouts": [
+        "text_focus",
+        "three_columns",
+        "split_text",
+        "four_cards",
+        "image_right"
+      ],
+      "layout_sequence": [
+        "text_focus",
+        "three_columns",
+        "split_text",
+        "four_cards",
+        "image_right"
+      ],
+      "version": 1
+    },
+    {
+      "id": "executiva",
+      "name": "Apresentação executiva",
+      "presentation_type": "Apresentação executiva",
+      "description": "Prioriza decisões, impactos, alternativas, riscos e próximos passos.",
+      "outline_guidance": "Priorize decisão e impacto: contexto, problema, evidências, alternativas, riscos, recomendação fundamentada e próximos passos.",
+      "slide_guidance": "Vá direto ao impacto para o público decisor. Separe cenário, consequência, alternativa e recomendação; evite explicações laterais.",
+      "sequence": [
+        "Contexto e decisão necessária",
+        "Problema e impacto",
+        "Evidências essenciais",
+        "Alternativas e riscos",
+        "Recomendação e próximos passos"
+      ],
+      "allowed_layouts": [
+        "text_focus",
+        "four_cards",
+        "split_text",
+        "three_columns",
+        "image_right"
+      ],
+      "layout_sequence": [
+        "text_focus",
+        "four_cards",
+        "split_text",
+        "three_columns",
+        "four_cards"
+      ],
+      "version": 1
+    },
+    {
+      "id": "resumo-estudo",
+      "name": "Resumo de estudo",
+      "presentation_type": "Resumo de estudo",
+      "description": "Facilita revisão com conceitos-chave, comparações, exemplos e síntese.",
+      "outline_guidance": "Organize para revisão: conceitos-chave, relações entre conceitos, exemplos, distinções importantes, erros comuns e síntese para memorização.",
+      "slide_guidance": "Priorize definições claras e diferenças entre conceitos próximos. Use exemplos curtos e indique relações que ajudem na revisão.",
+      "sequence": [
+        "Visão geral do tema",
+        "Conceitos-chave",
+        "Relações e comparações",
+        "Exemplos e erros comuns",
+        "Síntese para revisão"
+      ],
+      "allowed_layouts": [
+        "four_cards",
+        "three_columns",
+        "text_focus",
+        "split_text",
+        "image_right"
+      ],
+      "layout_sequence": [
+        "four_cards",
+        "three_columns",
+        "split_text",
+        "text_focus",
+        "four_cards"
+      ],
+      "version": 1
+    },
+    {
+      "id": "linha-do-tempo",
+      "name": "Linha do tempo",
+      "presentation_type": "Linha do tempo",
+      "description": "Segue ordem cronológica, explicando mudanças, causas e consequências.",
+      "outline_guidance": "Use sequência cronológica rigorosa. Em cada etapa, explique o contexto, o que mudou, por que mudou e quais consequências levaram ao evento seguinte. Nunca inverta datas.",
+      "slide_guidance": "Mantenha a cronologia explícita. Diferencie data, acontecimento, causa e consequência. Não atribua uma causa única quando as fontes apontarem múltiplos fatores.",
+      "sequence": [
+        "Contexto anterior",
+        "Primeiras transformações",
+        "Marcos e mudanças",
+        "Consequências imediatas",
+        "Legados e síntese"
+      ],
+      "allowed_layouts": [
+        "banner",
+        "image_right",
+        "image_left",
+        "three_columns",
+        "text_focus"
+      ],
+      "layout_sequence": [
+        "banner",
+        "image_right",
+        "three_columns",
+        "image_left",
+        "text_focus"
+      ],
+      "version": 1
+    },
+    {
+      "id": "seminario-academico",
+      "name": "Seminário acadêmico",
+      "presentation_type": "Seminário acadêmico",
+      "description": "Apresenta problema, conceitos, argumentos, evidências e limites da análise.",
+      "outline_guidance": "Apresente problema ou pergunta de pesquisa, conceitos e contexto, argumentos, evidências, perspectivas divergentes, limitações e conclusão.",
+      "slide_guidance": "Use linguagem acadêmica clara. Identifique o argumento e a evidência que o sustenta, apresente perspectivas divergentes quando relevantes e explicite limitações.",
+      "sequence": [
+        "Problema e pergunta orientadora",
+        "Contexto e referencial",
+        "Argumentos e evidências",
+        "Perspectivas e limitações",
+        "Conclusão e implicações"
+      ],
+      "allowed_layouts": [
+        "text_focus",
+        "split_text",
+        "image_right",
+        "three_columns",
+        "four_cards"
+      ],
+      "layout_sequence": [
+        "text_focus",
+        "split_text",
+        "image_right",
+        "three_columns",
+        "four_cards"
+      ],
+      "version": 1
+    }
+  ]
+}

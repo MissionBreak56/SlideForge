@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import logging
 import secrets
 import tempfile
 import threading
@@ -11,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import storage
+from charts import normalize_chart_data
 from generation import generate_plan
 from pdf_export import make_pdf
 from pptx_export import make_pptx
@@ -177,6 +179,12 @@ class SlideForgeAPIHandler(BaseHTTPRequestHandler):
         for index, slide in enumerate(project["slides"], 1):
             if not isinstance(slide, dict):
                 raise APIError(400, f"O slide {index} não é um objeto válido.")
+            chart = slide.get("chart")
+            if chart is not None:
+                try:
+                    normalize_chart_data(chart, source_count=len(sources))
+                except ValueError as exc:
+                    raise APIError(400, f"Gráfico inválido no slide {index}: {exc}") from exc
             image_value = slide.get("image_path")
             if not image_value:
                 continue
@@ -253,6 +261,7 @@ class SlideForgeAPIHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": str(exc)})
         except Exception:
             # Implementation details, local paths and secrets stay out of HTTP responses.
+            logging.exception("Falha na operação HTTP do SlideForge.")
             self._json(500, {"error": "A operação falhou. Consulte o log local do processo."})
 
 

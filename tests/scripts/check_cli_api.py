@@ -127,6 +127,19 @@ try:
     assert status == 400
     assert "biblioteca privada" in json.loads(body)["error"]
 
+    bad_chart = json.loads(json.dumps(project))
+    bad_chart["slides"][0]["chart"] = {
+        "type": "bar",
+        "title": "Valores sem fonte",
+        "categories": ["A", "B"],
+        "series": [{"name": "Total", "values": [1, 2]}],
+        "source_refs": [2],
+    }
+    status, _, body = request(
+        base_url + "/v1/export", {"project": bad_chart, "format": "pdf"}, token
+    )
+    assert status == 400 and "não existe" in json.loads(body)["error"]
+
     status, _, _ = request(base_url + "/v1/not-found", {}, token)
     assert status == 404
 finally:
